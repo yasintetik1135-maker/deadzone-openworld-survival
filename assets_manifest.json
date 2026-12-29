@@ -45,18 +45,21 @@
       "attribution_required": false,
       "credits_ref": null,
       "format": "GLB / FBX",
-      "triangle_count": "low-poly (paket ici degisken)",
-      "triangle_budget": 3500,
-      "max_texture_size": 1024,
+      "triangle_count": 25469,
+      "triangle_budget": 26000,
+      "max_texture_size": 512,
       "rig_family": "quaternius_humanoid",
       "instancing_strategy": "CharacterBody3D + Skeleton3D (oyuncu ve yakin dusman)",
       "local_path": "res://assets/models/characters/quaternius_zombie_apocalypse_kit/",
-      "status": "placeholder",
+      "status": "integrated",
       "placeholder_primitive": "CapsuleMesh(r=0.35, h=1.8)",
-      "replacement_plan": "Google Drive klasoru CLI icin gecici 'Quota exceeded' dondu; tarayicidan https://quaternius.com/packs/zombieapocalypsekit.html adresinden indirip glTF dosyalarini assets/models/characters/quaternius_zombie_apocalypse_kit/ altina koyabilirsiniz. (Simdilik Kenney Mini Characters aktif.)",
+      "replacement_plan": "Entegre edildi (Characters_Matt.glb, 20 animasyon, 512px atlas, 1.66 MB; Faz 2-3'te zombi/diger hayatta kalanlar eklenecek).",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 1
+      "phase_target": 1,
+      "imported_files": [
+        "Characters_Matt.glb"
+      ]
     },
     {
       "id": "mint_lowpoly_zombie_horde",
@@ -821,7 +824,7 @@
       "local_path": "res://assets/models/pois/commercial_airliner.glb",
       "status": "integrated",
       "placeholder_primitive": "BoxMesh(4.5x4.2x28)",
-      "replacement_plan": "Entegre edildi (Mint CC0 GLB; 3 gomulu 2K doku 1024px'e kucultuldu, 1020 KB).",
+      "replacement_plan": "Entegre edildi (Mint CC0 GLB; 3 gomulu 2K doku 1K'ya kucultuldu ve Faz 1.5'te mat/eskime gecisi + duman/enkaz ile uyarlandi).",
       "requires_api_token": false,
       "token_env_var": null,
       "phase_target": 1,
@@ -1014,35 +1017,12 @@
       "rig_family": "static_mesh",
       "instancing_strategy": "MultiMeshInstance3D",
       "local_path": "res://assets/models/nature/kenney_nature/",
-      "status": "integrated",
+      "status": "placeholder",
       "placeholder_primitive": "CylinderMesh(r=0.35, h=5.0)",
-      "replacement_plan": "Entegre edildi (21 secili CC0 GLB: cam/mese/olu agac, kutuk, kaya, cim, cali, mantar).",
+      "replacement_plan": "Faz 1.5'te yaprak bloklari govdeden kopuk modeller yerine Quaternius Stylized Nature Pack aktif edildi; Kenney ek props Faz 2'de secilebilir.",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 1,
-      "imported_files": [
-        "grass.glb",
-        "grass_large.glb",
-        "log.glb",
-        "log_large.glb",
-        "log_stack.glb",
-        "mushroom_red.glb",
-        "plant_bush.glb",
-        "plant_bushDetailed.glb",
-        "rock_largeA.glb",
-        "rock_largeB.glb",
-        "rock_smallA.glb",
-        "rock_tallA.glb",
-        "stump_old.glb",
-        "tree_default.glb",
-        "tree_detailed.glb",
-        "tree_fat.glb",
-        "tree_oak.glb",
-        "tree_pineDefaultA.glb",
-        "tree_pineDefaultB.glb",
-        "tree_pineGroundA.glb",
-        "tree_simple.glb"
-      ]
+      "phase_target": 2
     },
     {
       "id": "quaternius_stylized_nature",
@@ -1055,18 +1035,43 @@
       "attribution_required": false,
       "credits_ref": null,
       "format": "GLB / FBX",
-      "triangle_count": "200-1800/model",
+      "triangle_count": "68-2950/model (23 GLB secildi)",
       "triangle_budget": 1800,
       "max_texture_size": 1024,
       "rig_family": "static_mesh",
       "instancing_strategy": "MultiMeshInstance3D",
       "local_path": "res://assets/models/nature/quaternius_stylized_nature/",
-      "status": "placeholder",
+      "status": "integrated",
       "placeholder_primitive": "CylinderMesh(r=0.4, h=7.0)",
-      "replacement_plan": "Quaternius (https://quaternius.com/) uzerinden 'Ultimate Stylized Nature Pack' CC0 paketini indir.",
+      "replacement_plan": "Entegre edildi (cam/yaprakli/hus/olu agac, cim, egrelti/bitki, cali, yosunlu kaya ve kutuk; MultiMeshInstance3D ile).",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 2
+      "phase_target": 1,
+      "imported_files": [
+        "BirchTree_1.glb",
+        "BushBerries_1.glb",
+        "Bush_1.glb",
+        "Bush_2.glb",
+        "CommonTree_1.glb",
+        "CommonTree_2.glb",
+        "CommonTree_Dead_1.glb",
+        "Grass.glb",
+        "Grass_2.glb",
+        "Grass_Short.glb",
+        "PineTree_1.glb",
+        "PineTree_2.glb",
+        "PineTree_3.glb",
+        "PineTree_4.glb",
+        "Plant_1.glb",
+        "Plant_2.glb",
+        "Plant_3.glb",
+        "Rock_1.glb",
+        "Rock_3.glb",
+        "Rock_Moss_1.glb",
+        "Rock_Moss_3.glb",
+        "TreeStump.glb",
+        "TreeStump_Moss.glb"
+      ]
     },
     {
       "id": "kenney_car_kit",
@@ -1127,18 +1132,34 @@
       "attribution_required": false,
       "credits_ref": null,
       "format": "GLB / FBX",
-      "triangle_count": "100-1200/esya",
+      "triangle_count": "168-1748/model (14 GLB secildi)",
       "triangle_budget": 1200,
       "max_texture_size": 1024,
       "rig_family": "static_mesh",
       "instancing_strategy": "Viewmodel (Layer 2) + dunya loot pickup",
       "local_path": "res://assets/models/weapons_loot/quaternius_survival/",
-      "status": "placeholder",
+      "status": "integrated",
       "placeholder_primitive": "BoxMesh(0.4x0.4x0.4)",
-      "replacement_plan": "Google Drive klasoru CLI icin gecici 'Quota exceeded' dondu; tarayicidan https://quaternius.com/packs/survival.html adresinden indirip dosyalari assets/models/weapons_loot/quaternius_survival/ altina koyabilirsiniz. (Simdilik Kenney Survival Kit + Mint balta/fener aktif.)",
+      "replacement_plan": "Entegre edildi (Axe, Torch, Tent, Bonfire, Bonfire_Fire, Backpack, FirstAidKit, GasCan, PropaneTank, Radio, Shovel, WaterBottle_1, WoodLog, Can_Closed).",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 3
+      "phase_target": 1,
+      "imported_files": [
+        "Axe.glb",
+        "Backpack.glb",
+        "Bonfire.glb",
+        "Bonfire_Fire.glb",
+        "Can_Closed.glb",
+        "FirstAidKit.glb",
+        "GasCan.glb",
+        "PropaneTank.glb",
+        "Radio.glb",
+        "Shovel.glb",
+        "Tent.glb",
+        "Torch.glb",
+        "WaterBottle_1.glb",
+        "WoodLog.glb"
+      ]
     },
     {
       "id": "quaternius_ultimate_guns",
@@ -1253,17 +1274,12 @@
       "rig_family": "pbr_texture",
       "instancing_strategy": "Paylasimli StandardMaterial3D + ETC2/ASTC VRAM sikistirma",
       "local_path": "res://assets/textures/polyhaven/",
-      "status": "integrated",
+      "status": "placeholder",
       "placeholder_primitive": "ProceduralSkyMaterial + Color albedo",
-      "replacement_plan": "forest_leaves_02 1K CC0 PBR seti entegre edildi (diffuse/nor_gl/rough). HDRI Faz 2'de eklenebilir.",
+      "replacement_plan": "Faz 1.5'te Stylized Atmospheric Survival uyumu icin gercekci dal/toprak dokusu kaldirildi (procedural stylized terrain shader aktif). HDRI Faz 2'de degerlendirilecek.",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 1,
-      "imported_files": [
-        "forest_leaves_02_diffuse_1k.jpg",
-        "forest_leaves_02_nor_gl_1k.jpg",
-        "forest_leaves_02_rough_1k.jpg"
-      ]
+      "phase_target": 2
     },
     {
       "id": "ambientcg_pbr_1k",
@@ -1330,27 +1346,12 @@
       "rig_family": "static_mesh",
       "instancing_strategy": "Kamp alani sahne dugumleri + etkilesimli Area3D",
       "local_path": "res://assets/models/weapons_loot/kenney_survival/",
-      "status": "integrated",
+      "status": "placeholder",
       "placeholder_primitive": "None (Integrated)",
-      "replacement_plan": "Entegre edildi (12 secili CC0 GLB + 512x512 colormap.png).",
+      "replacement_plan": "Faz 1.5'te Quaternius Survival Pack ile degistirildi; ek kamp/sandik cesitliligi gerekirse Faz 2'de eklenir.",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 1,
-      "imported_files": [
-        "Textures/colormap.png",
-        "barrel-open.glb",
-        "box-large-open.glb",
-        "box-large.glb",
-        "bucket.glb",
-        "campfire-fishing-stand.glb",
-        "campfire-pit.glb",
-        "chest.glb",
-        "tent-canvas-half.glb",
-        "tent-canvas.glb",
-        "tool-axe-upgraded.glb",
-        "tool-axe.glb",
-        "workbench-anvil.glb"
-      ]
+      "phase_target": 2
     },
     {
       "id": "kenney_mini_characters",
@@ -1369,16 +1370,12 @@
       "rig_family": "kenney_humanoid",
       "instancing_strategy": "PlayerController TPS Skeleton3D + AnimationPlayer (32 animasyon)",
       "local_path": "res://assets/models/characters/kenney_mini_characters/",
-      "status": "integrated",
+      "status": "placeholder",
       "placeholder_primitive": "None (Integrated)",
-      "replacement_plan": "Entegre edildi (character-male-a.glb, 771 ucgen, 512x512 colormap.png; Faz 2+ Quaternius eklendiginde ayri rig ailesi olarak tutulur).",
+      "replacement_plan": "Faz 1.5'te chibi/oyuncak karakter kaldirildi; insan oranli Quaternius Zombie Apocalypse Kit (Characters_Matt.glb) aktif.",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 1,
-      "imported_files": [
-        "Textures/colormap.png",
-        "character-male-a.glb"
-      ]
+      "phase_target": 2
     },
     {
       "id": "mint_weapon_rustic_axe",
@@ -1397,15 +1394,12 @@
       "rig_family": "static_mesh",
       "instancing_strategy": "FPS SubViewport Layer 2 Viewmodel + TPS ekipman",
       "local_path": "res://assets/models/weapons_loot/mint_rustic_axe.glb",
-      "status": "integrated",
+      "status": "placeholder",
       "placeholder_primitive": "None (Integrated)",
-      "replacement_plan": "Entegre edildi (Mint CC0 GLB, 2.218 ucgen, 1K doku, 391 KB).",
+      "replacement_plan": "Faz 1.5'te sanat stili uyumu icin Quaternius Survival Pack Axe.glb aktif edildi.",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 1,
-      "imported_files": [
-        "mint_rustic_axe.glb"
-      ]
+      "phase_target": 3
     },
     {
       "id": "mint_gear_flashlight",
@@ -1424,15 +1418,12 @@
       "rig_family": "static_mesh",
       "instancing_strategy": "FPS SubViewport Layer 2 Viewmodel + SpotLight3D",
       "local_path": "res://assets/models/weapons_loot/mint_flashlight.glb",
-      "status": "integrated",
+      "status": "placeholder",
       "placeholder_primitive": "None (Integrated)",
-      "replacement_plan": "Entegre edildi (Mint CC0 GLB, 4.352 ucgen, 1K doku, 297 KB).",
+      "replacement_plan": "Faz 1.5'te buyuk sari fener yerine mat koyu sari-siyah Quaternius Survival Pack Torch.glb aktif edildi.",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 1,
-      "imported_files": [
-        "mint_flashlight.glb"
-      ]
+      "phase_target": 3
     }
   ]
 }

@@ -1,11 +1,13 @@
 class_name MobileHUD
 extends CanvasLayer
 ## Non-overlapping multi-touch HUD for 1560x720 and compact mobile screens.
+## Separate Balta and Etkileşim buttons, 3-mode time-of-day toggle, and minimap radar.
 
-signal day_night_toggle_requested()
+signal lighting_mood_cycle_requested()
 
 var _player: PlayerController
 var _joystick: VirtualJoystick
+var _minimap: MinimapWidget
 var _stamina_bar: ProgressBar
 var _stamina_label: Label
 var _telemetry_label: Label
@@ -18,20 +20,22 @@ var _btn_sprint: Button
 var _btn_crouch: Button
 var _btn_jump: Button
 var _btn_flashlight: Button
+var _btn_axe: Button
 var _btn_interact: Button
 var _btn_camera: Button
-var _btn_daynight: Button
+var _btn_mood: Button
 var _hud_buttons: Array[Control] = []
 
 var _look_touch_index: int = -1
 var _last_look_pos := Vector2.ZERO
 var _stance_label: String = "Duruyor"
-var _is_night: bool = false
+var _has_interact_target: bool = false
 var _hud_timer: float = 0.0
 var _toast_timer: float = 0.0
 
 var _style_normal: StyleBoxFlat
 var _style_active: StyleBoxFlat
+var _style_dimmed: StyleBoxFlat
 var _style_flash_on: StyleBoxFlat
 
 
@@ -44,12 +48,13 @@ func _ready() -> void:
 	_build_joystick()
 	_build_action_buttons()
 	_build_utility_buttons()
+	_build_minimap()
 	GameConfig.camera_mode_changed.connect(_on_camera_mode_changed)
 	_on_camera_mode_changed(GameConfig.camera_mode)
 	_refresh_telemetry()
 
 
-func bind_player(player: PlayerController) -> void:
+func bind_player(player: PlayerController, airliner_xz: Vector2, camp_xz: Vector2) -> void:
 	_player = player
 	_player.stamina_changed.connect(_on_stamina_changed)
 	_player.flashlight_changed.connect(_on_flashlight_changed)
@@ -57,15 +62,16 @@ func bind_player(player: PlayerController) -> void:
 	_player.interact_prompt_changed.connect(_on_interact_prompt_changed)
 	_player.status_message.connect(show_toast)
 	_joystick.joystick_changed.connect(_player.set_mobile_move)
+	_minimap.bind_player(_player, airliner_xz, camp_xz)
 	_on_flashlight_changed(_player.is_flashlight_on())
+	_on_interact_prompt_changed("")
 	_update_toggle_styles()
 
 
-func set_night_state(is_night: bool) -> void:
-	_is_night = is_night
-	if _btn_daynight != null:
-		_btn_daynight.text = "Gündüz" if is_night else "Gece"
-		_btn_daynight.add_theme_stylebox_override("normal", _style_active if is_night else _style_normal)
+func set_mood_label(label_text: String, highlighted: bool) -> void:
+	if _btn_mood != null:
+		_btn_mood.text = label_text
+		_btn_mood.add_theme_stylebox_override("normal", _style_active if highlighted else _style_normal)
 
 
 func show_toast(msg: String) -> void:
@@ -73,7 +79,7 @@ func show_toast(msg: String) -> void:
 		return
 	_toast_label.text = msg
 	_toast_panel.visible = true
-	_toast_timer = 2.6
+	_toast_timer = 2.8
 
 
 func _process(delta: float) -> void:
@@ -130,14 +136,20 @@ func _init_styles() -> void:
 	_style_normal.set_corner_radius_all(10)
 
 	_style_active = StyleBoxFlat.new()
-	_style_active.bg_color = Color(0.20, 0.36, 0.22, 0.88)
-	_style_active.border_color = Color(0.70, 0.92, 0.64, 0.95)
+	_style_active.bg_color = Color(0.20, 0.38, 0.22, 0.90)
+	_style_active.border_color = Color(0.72, 0.94, 0.64, 0.96)
 	_style_active.set_border_width_all(2)
 	_style_active.set_corner_radius_all(10)
 
+	_style_dimmed = StyleBoxFlat.new()
+	_style_dimmed.bg_color = Color(0.06, 0.08, 0.08, 0.46)
+	_style_dimmed.border_color = Color(0.32, 0.38, 0.34, 0.52)
+	_style_dimmed.set_border_width_all(1)
+	_style_dimmed.set_corner_radius_all(10)
+
 	_style_flash_on = StyleBoxFlat.new()
-	_style_flash_on.bg_color = Color(0.42, 0.36, 0.12, 0.90)
-	_style_flash_on.border_color = Color(1.0, 0.88, 0.42, 0.98)
+	_style_flash_on.bg_color = Color(0.38, 0.32, 0.12, 0.90)
+	_style_flash_on.border_color = Color(0.95, 0.82, 0.38, 0.96)
 	_style_flash_on.set_border_width_all(2)
 	_style_flash_on.set_corner_radius_all(10)
 
@@ -160,7 +172,7 @@ func _make_button(label_text: String, font_size: int = 14) -> Button:
 func _build_telemetry_panel() -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(18, 16)
-	panel.custom_minimum_size = Vector2(326, 0)
+	panel.custom_minimum_size = Vector2(328, 0)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(panel)
 
@@ -179,7 +191,7 @@ func _build_telemetry_panel() -> void:
 
 	var title := Label.new()
 	title.text = "DEADZONE  v%s" % GameConfig.GAME_VERSION
-	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_font_size_override("font_size", 14)
 	title.add_theme_color_override("font_color", Color(0.76, 0.92, 0.68))
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(title)
@@ -194,7 +206,7 @@ func _build_telemetry_panel() -> void:
 	_stamina_bar.max_value = 100.0
 	_stamina_bar.value = 100.0
 	_stamina_bar.show_percentage = false
-	_stamina_bar.custom_minimum_size = Vector2(205, 16)
+	_stamina_bar.custom_minimum_size = Vector2(200, 16)
 	_stamina_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stam_row.add_child(_stamina_bar)
 
@@ -241,7 +253,7 @@ func _build_prompt_and_toast() -> void:
 	add_child(_prompt_panel)
 
 	var pstyle := StyleBoxFlat.new()
-	pstyle.bg_color = Color(0.08, 0.14, 0.10, 0.84)
+	pstyle.bg_color = Color(0.08, 0.14, 0.10, 0.86)
 	pstyle.border_color = Color(0.75, 0.90, 0.56, 0.92)
 	pstyle.set_border_width_all(1)
 	pstyle.set_corner_radius_all(8)
@@ -263,8 +275,8 @@ func _build_prompt_and_toast() -> void:
 	_toast_panel.anchor_right = 0.68
 	_toast_panel.anchor_top = 0.0
 	_toast_panel.anchor_bottom = 0.0
-	_toast_panel.offset_top = 74
-	_toast_panel.offset_bottom = 112
+	_toast_panel.offset_top = 16
+	_toast_panel.offset_bottom = 54
 	add_child(_toast_panel)
 
 	var tstyle := StyleBoxFlat.new()
@@ -299,7 +311,7 @@ func _build_joystick() -> void:
 
 
 func _build_action_buttons() -> void:
-	# Bottom row: Koş | Eğil | Zıpla (non-overlapping, 12 px gaps)
+	# Bottom row: Koş | Eğil | Zıpla
 	_btn_jump = _make_button("Zıpla", 14)
 	_btn_jump.anchor_left = 1.0
 	_btn_jump.anchor_right = 1.0
@@ -344,28 +356,28 @@ func _build_action_buttons() -> void:
 			_update_toggle_styles()
 	)
 
-	# Upper row: Fener | Balta / Etkileşim (12 px above bottom row)
-	_btn_interact = _make_button("Balta", 14)
-	_btn_interact.anchor_left = 1.0
-	_btn_interact.anchor_right = 1.0
-	_btn_interact.anchor_top = 1.0
-	_btn_interact.anchor_bottom = 1.0
-	_btn_interact.offset_left = -134
-	_btn_interact.offset_right = -20
-	_btn_interact.offset_top = -154
-	_btn_interact.offset_bottom = -96
-	_btn_interact.pressed.connect(func() -> void:
+	# Mid row: Fener | Balta (Balta always swings!)
+	_btn_axe = _make_button("Balta", 14)
+	_btn_axe.anchor_left = 1.0
+	_btn_axe.anchor_right = 1.0
+	_btn_axe.anchor_top = 1.0
+	_btn_axe.anchor_bottom = 1.0
+	_btn_axe.offset_left = -104
+	_btn_axe.offset_right = -20
+	_btn_axe.offset_top = -154
+	_btn_axe.offset_bottom = -96
+	_btn_axe.pressed.connect(func() -> void:
 		if _player != null:
-			_player.trigger_interact_or_swing()
+			_player.trigger_axe_swing()
 	)
 
-	_btn_flashlight = _make_button("Fener", 14)
+	_btn_flashlight = _make_button("Fener", 13)
 	_btn_flashlight.anchor_left = 1.0
 	_btn_flashlight.anchor_right = 1.0
 	_btn_flashlight.anchor_top = 1.0
 	_btn_flashlight.anchor_bottom = 1.0
-	_btn_flashlight.offset_left = -234
-	_btn_flashlight.offset_right = -146
+	_btn_flashlight.offset_left = -198
+	_btn_flashlight.offset_right = -114
 	_btn_flashlight.offset_top = -154
 	_btn_flashlight.offset_bottom = -96
 	_btn_flashlight.pressed.connect(func() -> void:
@@ -373,9 +385,24 @@ func _build_action_buttons() -> void:
 			_player.toggle_flashlight()
 	)
 
+	# Dedicated Etkileşim button above Balta (never overrides Balta!)
+	_btn_interact = _make_button("Etkileşim", 13)
+	_btn_interact.anchor_left = 1.0
+	_btn_interact.anchor_right = 1.0
+	_btn_interact.anchor_top = 1.0
+	_btn_interact.anchor_bottom = 1.0
+	_btn_interact.offset_left = -132
+	_btn_interact.offset_right = -20
+	_btn_interact.offset_top = -220
+	_btn_interact.offset_bottom = -166
+	_btn_interact.pressed.connect(func() -> void:
+		if _player != null:
+			_player.trigger_interact()
+	)
+
 
 func _build_utility_buttons() -> void:
-	_btn_camera = _make_button("FPS / TPS", 13)
+	_btn_camera = _make_button("Kamera: FPS", 13)
 	_btn_camera.anchor_left = 1.0
 	_btn_camera.anchor_right = 1.0
 	_btn_camera.anchor_top = 0.0
@@ -386,16 +413,30 @@ func _build_utility_buttons() -> void:
 	_btn_camera.offset_bottom = 62
 	_btn_camera.pressed.connect(func() -> void: GameConfig.toggle_camera_mode())
 
-	_btn_daynight = _make_button("Gece", 13)
-	_btn_daynight.anchor_left = 1.0
-	_btn_daynight.anchor_right = 1.0
-	_btn_daynight.anchor_top = 0.0
-	_btn_daynight.anchor_bottom = 0.0
-	_btn_daynight.offset_left = -256
-	_btn_daynight.offset_right = -140
-	_btn_daynight.offset_top = 16
-	_btn_daynight.offset_bottom = 62
-	_btn_daynight.pressed.connect(func() -> void: day_night_toggle_requested.emit())
+	_btn_mood = _make_button("Gündüz", 13)
+	_btn_mood.anchor_left = 1.0
+	_btn_mood.anchor_right = 1.0
+	_btn_mood.anchor_top = 0.0
+	_btn_mood.anchor_bottom = 0.0
+	_btn_mood.offset_left = -268
+	_btn_mood.offset_right = -140
+	_btn_mood.offset_top = 16
+	_btn_mood.offset_bottom = 62
+	_btn_mood.pressed.connect(func() -> void: lighting_mood_cycle_requested.emit())
+
+
+func _build_minimap() -> void:
+	_minimap = MinimapWidget.new()
+	_minimap.name = "MinimapWidget"
+	_minimap.anchor_left = 1.0
+	_minimap.anchor_right = 1.0
+	_minimap.anchor_top = 0.0
+	_minimap.anchor_bottom = 0.0
+	_minimap.offset_left = -134
+	_minimap.offset_right = -18
+	_minimap.offset_top = 74
+	_minimap.offset_bottom = 190
+	add_child(_minimap)
 
 
 func _on_stamina_changed(current: float, max_val: float, exhausted: bool) -> void:
@@ -418,7 +459,7 @@ func _on_stamina_changed(current: float, max_val: float, exhausted: bool) -> voi
 func _on_flashlight_changed(enabled: bool) -> void:
 	if _btn_flashlight != null:
 		_btn_flashlight.add_theme_stylebox_override("normal", _style_flash_on if enabled else _style_normal)
-		_btn_flashlight.text = "Fener: AÇIK" if enabled else "Fener"
+		_btn_flashlight.text = "Fener: ON" if enabled else "Fener"
 
 
 func _on_stance_changed(stance_label: String) -> void:
@@ -427,17 +468,21 @@ func _on_stance_changed(stance_label: String) -> void:
 
 
 func _on_interact_prompt_changed(prompt_text: String) -> void:
-	if _prompt_panel == null or _prompt_label == null or _btn_interact == null:
-		return
-	if prompt_text.is_empty():
-		_prompt_panel.visible = false
-		_btn_interact.text = "Balta"
-		_btn_interact.add_theme_stylebox_override("normal", _style_normal)
-	else:
-		_prompt_label.text = prompt_text
-		_prompt_panel.visible = true
-		_btn_interact.text = "Etkileşim"
-		_btn_interact.add_theme_stylebox_override("normal", _style_active)
+	_has_interact_target = not prompt_text.is_empty()
+	if _prompt_panel != null and _prompt_label != null:
+		if _has_interact_target:
+			_prompt_label.text = prompt_text
+			_prompt_panel.visible = true
+		else:
+			_prompt_panel.visible = false
+
+	if _btn_interact != null:
+		_btn_interact.disabled = not _has_interact_target
+		_btn_interact.add_theme_stylebox_override("normal", _style_active if _has_interact_target else _style_dimmed)
+		_btn_interact.add_theme_color_override(
+			"font_color",
+			Color(0.95, 1.0, 0.92) if _has_interact_target else Color(0.58, 0.64, 0.60)
+		)
 
 
 func _on_camera_mode_changed(_mode: int) -> void:
@@ -459,8 +504,8 @@ func _refresh_telemetry() -> void:
 		return
 	var fps: int = Engine.get_frames_per_second()
 	var adapter: String = RenderingServer.get_video_adapter_name()
-	if adapter.length() > 18:
-		adapter = adapter.substr(0, 18)
+	if adapter.length() > 16:
+		adapter = adapter.substr(0, 16)
 	elif adapter.is_empty():
 		adapter = "Mobile"
 	var manifest_txt: String = "%d aktif / %d ph" % [AssetRegistry.ready_count, AssetRegistry.placeholder_count]

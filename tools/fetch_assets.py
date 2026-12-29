@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper CLI to inspect manifest packs, query CC0 APIs, and fetch Phase 1 CC0 assets.
+"""Helper CLI to inspect manifest packs, query CC0 APIs, and fetch Phase 1 / 1.5 CC0 assets.
 
 Reads optional API keys (SKETCHFAB_API_TOKEN, POLY_PIZZA_API_KEY) from environment
 or local gitignored .env without ever printing token values.
@@ -9,8 +9,10 @@ Stages temporary zip archives strictly inside gitignored _downloads/.
 from __future__ import annotations
 
 import argparse
+import base64
 import io
 import json
+import math
 import os
 import shutil
 import struct
@@ -25,30 +27,66 @@ ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = ROOT / "assets_manifest.json"
 ENV_PATH = ROOT / ".env"
 DOWNLOADS_DIR = ROOT / "_downloads"
-USER_AGENT = "DeadzoneOpenWorldSurvival/0.1.0 (Godot4-AssetFetcher)"
+USER_AGENT = "DeadzoneOpenWorldSurvival/0.1.5 (Godot4-AssetFetcher)"
 MAX_TEXTURE_SIZE = 1024
 
 GLB_MAGIC = 0x46546C67  # b'glTF'
 GLB_CHUNK_JSON = 0x4E4F534A  # b'JSON'
 GLB_CHUNK_BIN = 0x004E4942  # b'BIN\x00'
 
-COMPONENT_SIZES = {
-    5120: 1,  # BYTE
-    5121: 1,  # UNSIGNED_BYTE
-    5122: 2,  # SHORT
-    5123: 2,  # UNSIGNED_SHORT
-    5125: 4,  # UNSIGNED_INT
-    5126: 4,  # FLOAT
-}
-TYPE_COUNTS = {
-    "SCALAR": 1,
-    "VEC2": 2,
-    "VEC3": 3,
-    "VEC4": 4,
-    "MAT2": 4,
-    "MAT3": 9,
-    "MAT4": 16,
-}
+QUATERNIUS_MATT_URL = (
+    "https://raw.githubusercontent.com/ruiguitos/horde-breaker/master/"
+    "assets/models/quaternius_zombie_apocalypse/characters/Characters_Matt.gltf"
+)
+QUATERNIUS_SHOWCASE_BASE = (
+    "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb"
+)
+
+PHASE15_SURVIVAL_FILES = [
+    "Axe.glb",
+    "Torch.glb",
+    "Tent.glb",
+    "Bonfire.glb",
+    "Bonfire_Fire.glb",
+    "Backpack.glb",
+    "FirstAidKit.glb",
+    "GasCan.glb",
+    "PropaneTank.glb",
+    "Radio.glb",
+    "Shovel.glb",
+    "WaterBottle_1.glb",
+    "WoodLog.glb",
+    "Can_Closed.glb",
+]
+
+PHASE15_NATURE_FILES = [
+    # Trees (cohesive low-poly foliage, no floating blocks)
+    "PineTree_1.glb",
+    "PineTree_2.glb",
+    "PineTree_3.glb",
+    "PineTree_4.glb",
+    "CommonTree_1.glb",
+    "CommonTree_2.glb",
+    "BirchTree_1.glb",
+    "CommonTree_Dead_1.glb",
+    # Dense 3D undergrowth
+    "Grass.glb",
+    "Grass_2.glb",
+    "Grass_Short.glb",
+    "Plant_1.glb",
+    "Plant_2.glb",
+    "Plant_3.glb",
+    "Bush_1.glb",
+    "Bush_2.glb",
+    "BushBerries_1.glb",
+    # Rocks & stumps
+    "Rock_1.glb",
+    "Rock_3.glb",
+    "Rock_Moss_1.glb",
+    "Rock_Moss_3.glb",
+    "TreeStump.glb",
+    "TreeStump_Moss.glb",
+]
 
 KENNEY_DOWNLOAD_IDS = {
     "nature_kit": ("6173736574732f6e61747572652d6b6974", "https://kenney.nl/assets/nature-kit"),
@@ -60,24 +98,7 @@ MINT_DIRECT_ASSETS = [
     (
         "commercial_airliner.glb",
         ROOT / "assets/models/pois/commercial_airliner.glb",
-        [
-            "https://mint.gg/free-3d-models/download/commercial-passenger-airliner.glb",
-        ],
-    ),
-    (
-        "mint_rustic_axe.glb",
-        ROOT / "assets/models/weapons_loot/mint_rustic_axe.glb",
-        [
-            "https://mint.gg/free-3d-models/download/rustic-wood-axe.glb",
-        ],
-    ),
-    (
-        "mint_flashlight.glb",
-        ROOT / "assets/models/weapons_loot/mint_flashlight.glb",
-        [
-            "https://mint.gg/examples/library-imports/yellow-6v-torch.glb",
-            "https://mint.gg/free-3d-models/download/yellow-6v-torch.glb",
-        ],
+        ["https://mint.gg/free-3d-models/download/commercial-passenger-airliner.glb"],
     ),
 ]
 
@@ -174,6 +195,110 @@ def _write_glb(glb_path: Path, gltf_json: dict, bin_chunk: bytes) -> None:
     glb_path.write_bytes(bytes(out))
 
 
+def _quat_to_mat3(q: list[float]) -> list[list[float]]:
+    x, y, z, w = q
+    return [
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ]
+
+
+def _mat4_mul(a: list[list[float]], b: list[list[float]]) -> list[list[float]]:
+    return [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+
+
+def _node_local_mat4(node: dict) -> list[list[float]]:
+    if "matrix" in node:
+        m = node["matrix"]
+        return [[m[col * 4 + row] for col in range(4)] for row in range(4)]
+    t = node.get("translation", [0.0, 0.0, 0.0])
+    r = node.get("rotation", [0.0, 0.0, 0.0, 1.0])
+    s = node.get("scale", [1.0, 1.0, 1.0])
+    rm = _quat_to_mat3(r)
+    return [
+        [rm[0][0] * s[0], rm[0][1] * s[1], rm[0][2] * s[2], t[0]],
+        [rm[1][0] * s[0], rm[1][1] * s[1], rm[1][2] * s[2], t[1]],
+        [rm[2][0] * s[0], rm[2][1] * s[1], rm[2][2] * s[2], t[2]],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def _transform_point(m: list[list[float]], p: tuple[float, float, float]) -> tuple[float, float, float]:
+    x, y, z = p
+    return (
+        m[0][0] * x + m[0][1] * y + m[0][2] * z + m[0][3],
+        m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3],
+        m[2][0] * x + m[2][1] * y + m[2][2] * z + m[2][3],
+    )
+
+
+def analyze_world_space_bounds(glb_path: Path, print_materials: bool = False) -> dict:
+    gltf, bin_chunk = _read_glb(glb_path)
+    nodes = gltf.get("nodes", [])
+    meshes = gltf.get("meshes", [])
+    mats = gltf.get("materials", [])
+    accs = gltf.get("accessors", [])
+    bvs = gltf.get("bufferViews", [])
+    scenes = gltf.get("scenes", [])
+
+    ident = [[1.0 if i == j else 0.0 for j in range(4)] for i in range(4)]
+    w_min = [float("inf"), float("inf"), float("inf")]
+    w_max = [float("-inf"), float("-inf"), float("-inf")]
+    mat_stats: dict[str, dict[str, list[float]]] = {}
+
+    def walk(node_idx: int, parent_m: list[list[float]]) -> None:
+        node = nodes[node_idx]
+        cur_m = _mat4_mul(parent_m, _node_local_mat4(node))
+        if "mesh" in node:
+            mesh = meshes[node["mesh"]]
+            for prim in mesh.get("primitives", []):
+                pos_idx = prim.get("attributes", {}).get("POSITION")
+                if pos_idx is None:
+                    continue
+                acc = accs[pos_idx]
+                bv = bvs[acc["bufferView"]]
+                start = int(bv.get("byteOffset", 0)) + int(acc.get("byteOffset", 0))
+                stride = int(bv.get("byteStride", 12))
+                cnt = int(acc["count"])
+                mat_name = mats[prim["material"]].get("name", f"mat_{prim['material']}") if "material" in prim else "default"
+                pmin = [float("inf"), float("inf"), float("inf")]
+                pmax = [float("-inf"), float("-inf"), float("-inf")]
+                psum = [0.0, 0.0, 0.0]
+                for i in range(cnt):
+                    raw_pt = struct.unpack_from("<fff", bin_chunk, start + i * stride)
+                    wp = _transform_point(cur_m, raw_pt)
+                    for k in range(3):
+                        w_min[k] = min(w_min[k], wp[k])
+                        w_max[k] = max(w_max[k], wp[k])
+                        pmin[k] = min(pmin[k], wp[k])
+                        pmax[k] = max(pmax[k], wp[k])
+                        psum[k] += wp[k]
+                if print_materials and cnt > 0:
+                    cent = [round(psum[k] / cnt, 3) for k in range(3)]
+                    print(
+                        f"    [mat] {mat_name:<12} n={cnt:<4} "
+                        f"min={[round(v, 3) for v in pmin]} max={[round(v, 3) for v in pmax]} cent={cent}"
+                    )
+                    mat_stats[mat_name] = {"min": pmin, "max": pmax, "cent": cent}
+        for ch in node.get("children", []):
+            walk(ch, cur_m)
+
+    if scenes:
+        for rn in scenes[0].get("nodes", []):
+            walk(rn, ident)
+
+    if w_min[0] == float("inf"):
+        return {"min": [0, 0, 0], "max": [0, 0, 0], "size": [0, 0, 0], "mats": mat_stats}
+    size = [round(w_max[k] - w_min[k], 3) for k in range(3)]
+    return {
+        "min": [round(v, 3) for v in w_min],
+        "max": [round(v, 3) for v in w_max],
+        "size": size,
+        "mats": mat_stats,
+    }
+
+
 def inspect_and_optimize_glb(glb_path: Path, max_tex: int = MAX_TEXTURE_SIZE) -> dict:
     from PIL import Image
 
@@ -183,29 +308,15 @@ def inspect_and_optimize_glb(glb_path: Path, max_tex: int = MAX_TEXTURE_SIZE) ->
     meshes = gltf.get("meshes", [])
     images = gltf.get("images", [])
 
-    # Triangle count & AABB from accessors
     triangles = 0
-    aabb_min = [float("inf"), float("inf"), float("inf")]
-    aabb_max = [float("-inf"), float("-inf"), float("-inf")]
     for mesh in meshes:
         for prim in mesh.get("primitives", []):
-            mode = prim.get("mode", 4)
-            if mode == 4:  # TRIANGLES
+            if prim.get("mode", 4) == 4:
                 if "indices" in prim:
-                    idx_acc = accessors[prim["indices"]]
-                    triangles += int(idx_acc.get("count", 0)) // 3
+                    triangles += int(accessors[prim["indices"]].get("count", 0)) // 3
                 elif "POSITION" in prim.get("attributes", {}):
-                    pos_acc = accessors[prim["attributes"]["POSITION"]]
-                    triangles += int(pos_acc.get("count", 0)) // 3
-            pos_idx = prim.get("attributes", {}).get("POSITION")
-            if pos_idx is not None:
-                pos_acc = accessors[pos_idx]
-                if "min" in pos_acc and "max" in pos_acc:
-                    for i in range(3):
-                        aabb_min[i] = min(aabb_min[i], float(pos_acc["min"][i]))
-                        aabb_max[i] = max(aabb_max[i], float(pos_acc["max"][i]))
+                    triangles += int(accessors[prim["attributes"]["POSITION"]].get("count", 0)) // 3
 
-    # Check & downscale embedded textures if > max_tex
     modified_bin = False
     max_embedded_dim = 0
     replaced_bvs: dict[int, tuple[bytes, str]] = {}
@@ -248,7 +359,6 @@ def inspect_and_optimize_glb(glb_path: Path, max_tex: int = MAX_TEXTURE_SIZE) ->
 
     if modified_bin:
         new_bin = bytearray()
-        # Preserve every bufferView tightly with 4-byte alignment
         bv_order = sorted(range(len(buffer_views)), key=lambda i: int(buffer_views[i].get("byteOffset", 0)))
         for idx in bv_order:
             bv = buffer_views[idx]
@@ -269,270 +379,111 @@ def inspect_and_optimize_glb(glb_path: Path, max_tex: int = MAX_TEXTURE_SIZE) ->
             gltf["buffers"][0]["byteLength"] = len(new_bin)
         _write_glb(glb_path, gltf, bytes(new_bin))
 
-    if aabb_min[0] == float("inf"):
-        aabb_size = [0.0, 0.0, 0.0]
-        aabb_min = [0.0, 0.0, 0.0]
-        aabb_max = [0.0, 0.0, 0.0]
-    else:
-        aabb_size = [round(aabb_max[i] - aabb_min[i], 3) for i in range(3)]
-        aabb_min = [round(aabb_min[i], 3) for i in range(3)]
-        aabb_max = [round(aabb_max[i], 3) for i in range(3)]
-
+    wb = analyze_world_space_bounds(glb_path, print_materials=False)
     anims = [a.get("name", f"anim_{i}") for i, a in enumerate(gltf.get("animations", []))]
     size_kb = round(glb_path.stat().st_size / 1024.0, 1)
-    mesh_names = [m.get("name", f"mesh_{i}") for i, m in enumerate(meshes)]
     info = {
         "file": glb_path.name,
         "triangles": triangles,
-        "aabb_min": aabb_min,
-        "aabb_max": aabb_max,
-        "aabb_size": aabb_size,
+        "world_size": wb["size"],
+        "world_min": wb["min"],
+        "world_max": wb["max"],
         "size_kb": size_kb,
         "max_embedded_tex": max_embedded_dim,
         "meshes": len(meshes),
-        "mesh_names": mesh_names[:6],
         "animations": anims,
-        "external_images": [img.get("uri") for img in images if img.get("uri")],
         "has_skins": bool(gltf.get("skins")),
     }
     print(
-        f"  [glb] {info['file']}: tris={triangles}, size={size_kb}KB, "
-        f"aabb={aabb_size}, meshes={len(meshes)}, tex_max={max_embedded_dim}px, "
-        f"anims={anims}"
+        f"  [glb] {info['file']:<24} tris={triangles:>5} size={size_kb:>6}KB "
+        f"wsize={info['world_size']} tex={max_embedded_dim}px skins={info['has_skins']} anims={len(anims)}"
     )
     return info
 
 
-def download_kenney_zip(pack_key: str) -> Path:
-    DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
-    zip_path = DOWNLOADS_DIR / f"kenney_{pack_key}.zip"
-    if zip_path.exists() and zip_path.stat().st_size > 10000:
-        print(f"  [cache] Using existing {zip_path.name} ({round(zip_path.stat().st_size/1024, 1)} KB)")
-        return zip_path
-
-    download_id, referer = KENNEY_DOWNLOAD_IDS[pack_key]
-    meta_bytes = http_get_bytes(f"https://kenney.nl/download-link/{download_id}", referer=referer, timeout=20)
-    meta = json.loads(meta_bytes.decode("utf-8"))
-    dl_url = meta.get("url")
-    if not dl_url:
-        raise RuntimeError(f"Kenney download-link returned no URL for {pack_key}: {meta}")
-    print(f"  [download] Kenney {pack_key} -> {zip_path.name}")
-    data = http_get_bytes(dl_url, referer=referer, timeout=120)
-    zip_path.write_bytes(data)
-    print(f"  [saved] {zip_path.name} ({round(len(data)/1024, 1)} KB)")
-    return zip_path
+def convert_embedded_gltf_to_glb(gltf_bytes: bytes, dest_glb: Path) -> None:
+    gltf = json.loads(gltf_bytes.decode("utf-8"))
+    buffers = gltf.get("buffers", [])
+    if len(buffers) != 1 or not str(buffers[0].get("uri", "")).startswith("data:"):
+        raise ValueError("Expected single embedded base64 data URI buffer in glTF")
+    uri: str = str(buffers[0].pop("uri"))
+    _, b64_data = uri.split(",", 1)
+    bin_bytes = base64.b64decode(b64_data)
+    buffers[0]["byteLength"] = len(bin_bytes)
+    dest_glb.parent.mkdir(parents=True, exist_ok=True)
+    _write_glb(dest_glb, gltf, bin_bytes)
 
 
-def _pick_zip_entries(
-    names: list[str],
-    patterns: list[tuple[str, int]],
-) -> list[str]:
-    glb_entries = sorted(
-        n for n in names
-        if n.lower().endswith(".glb") and "gltf" in n.lower()
-    )
-    if not glb_entries:
-        glb_entries = sorted(n for n in names if n.lower().endswith(".glb"))
-
-    chosen: list[str] = []
-    used: set[str] = set()
-    for substr, limit in patterns:
-        count = 0
-        for entry in glb_entries:
-            base = Path(entry).name.lower()
-            if entry in used:
-                continue
-            if substr in base:
-                chosen.append(entry)
-                used.add(entry)
-                count += 1
-                if count >= limit:
-                    break
-    return chosen
-
-
-def _extract_selected_from_kenney(
-    zip_path: Path,
-    dest_dir: Path,
-    patterns: list[tuple[str, int]],
-    fallback_count: int = 0,
-) -> list[dict]:
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    # Clean old extracted GLBs in folder to keep deterministic curated set
-    for old_glb in dest_dir.glob("*.glb"):
-        old_glb.unlink()
-    old_tex_dir = dest_dir / "Textures"
-    if old_tex_dir.exists():
-        shutil.rmtree(old_tex_dir)
-
-    results: list[dict] = []
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        all_names = zf.namelist()
-        glb_entries = sorted(n for n in all_names if n.lower().endswith(".glb") and "gltf" in n.lower())
-        if not glb_entries:
-            glb_entries = sorted(n for n in all_names if n.lower().endswith(".glb"))
-        print(f"  [zip] {zip_path.name}: {len(glb_entries)} GLB entries found")
-        sample = [Path(e).name for e in glb_entries[:18]]
-        print(f"    sample: {sample}")
-
-        chosen = _pick_zip_entries(all_names, patterns)
-        if not chosen and fallback_count > 0:
-            chosen = glb_entries[:fallback_count]
-
-        if not chosen:
-            raise RuntimeError(f"No matching GLBs found in {zip_path.name}")
-
-        # Copy sibling Textures/ inside the GLTF folder if any exist
-        gltf_parent_dirs = {str(Path(c).parent).replace("\\", "/") for c in chosen}
-        copied_tex: set[str] = set()
-        for entry in all_names:
-            norm = entry.replace("\\", "/")
-            low = norm.lower()
-            if not (low.endswith(".png") or low.endswith(".jpg") or low.endswith(".jpeg")):
-                continue
-            for parent in gltf_parent_dirs:
-                tex_prefix = f"{parent}/Textures/"
-                if norm.startswith(tex_prefix):
-                    rel_name = norm[len(tex_prefix) :]
-                    if rel_name and "/" not in rel_name and rel_name not in copied_tex:
-                        out_tex = dest_dir / "Textures" / rel_name
-                        out_tex.parent.mkdir(parents=True, exist_ok=True)
-                        out_tex.write_bytes(zf.read(entry))
-                        downscale_image_file(out_tex)
-                        copied_tex.add(rel_name)
-                        print(f"    [tex] Textures/{rel_name}")
-
-        for entry in chosen:
-            fname = Path(entry).name
-            out_path = dest_dir / fname
-            out_path.write_bytes(zf.read(entry))
-            results.append(inspect_and_optimize_glb(out_path))
-
-    return results
-
-
-def fetch_mint_glbs() -> dict[str, dict]:
-    results: dict[str, dict] = {}
-    for label, dest, urls in MINT_DIRECT_ASSETS:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        last_err: Exception | None = None
-        data: bytes | None = None
-        for u in urls:
-            try:
-                print(f"  [download] Mint {label} <- {u}")
-                cand = http_get_bytes(u, timeout=60)
-                if cand[:4] == b"glTF":
-                    data = cand
-                    break
-                last_err = ValueError(f"Non-GLB magic bytes from {u}: {cand[:16]!r}")
-            except Exception as exc:
-                last_err = exc
-        if data is None:
-            raise RuntimeError(f"Failed to download Mint asset {label}: {last_err}")
-        dest.write_bytes(data)
-        results[label] = inspect_and_optimize_glb(dest)
-    return results
-
-
-def fetch_polyhaven_forest_floor() -> list[dict]:
-    dest_dir = ROOT / "assets/textures/polyhaven"
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    meta_bytes = http_get_bytes("https://api.polyhaven.com/files/forest_leaves_02", timeout=20)
-    files = json.loads(meta_bytes.decode("utf-8"))
-    wanted = [
-        ("Diffuse", "forest_leaves_02_diffuse_1k.jpg"),
-        ("nor_gl", "forest_leaves_02_nor_gl_1k.jpg"),
-        ("Rough", "forest_leaves_02_rough_1k.jpg"),
-    ]
-    out: list[dict] = []
-    for key, fname in wanted:
-        entry = files.get(key, {}).get("1k", {}).get("jpg")
-        if not entry:
-            raise RuntimeError(f"Poly Haven forest_leaves_02 missing 1k jpg for {key}")
-        url = entry["url"]
-        print(f"  [download] Poly Haven {fname} <- {url}")
-        raw = http_get_bytes(url, timeout=60)
-        dest = dest_dir / fname
-        dest.write_bytes(raw)
-        w, h = downscale_image_file(dest, MAX_TEXTURE_SIZE)
-        out.append({"file": fname, "size_kb": round(len(raw) / 1024.0, 1), "dimensions": f"{w}x{h}"})
-    return out
-
-
-def cmd_fetch_phase1() -> int:
-    print("=== PHASE 1 REAL CC0 ASSET FETCH ===")
+def cmd_fetch_phase15() -> int:
+    print("=== PHASE 1.5 COHESIVE QUATERNIUS CC0 FETCH ===")
     report: dict[str, object] = {}
 
-    print("\n1) Kenney Nature Kit (CC0)")
-    nat_zip = download_kenney_zip("nature_kit")
-    report["kenney_nature_kit"] = _extract_selected_from_kenney(
-        nat_zip,
-        ROOT / "assets/models/nature/kenney_nature",
-        [
-            ("tree_pine", 3),
-            ("tree_oak", 1),
-            ("tree_detailed", 1),
-            ("tree_default", 1),
-            ("tree_fat", 1),
-            ("tree_simple", 1),
-            ("tree_bare", 1),
-            ("stump_", 1),
-            ("log_large", 1),
-            ("log_stack", 1),
-            ("log.glb", 1),
-            ("rock_large", 2),
-            ("rock_tall", 1),
-            ("rock_small", 1),
-            ("grass_large", 1),
-            ("grass.glb", 1),
-            ("plant_bush", 2),
-            ("mushroom_", 1),
-        ],
-    )
+    # 1) Quaternius Zombie Apocalypse Kit — Characters_Matt.glb
+    print("\n1) Quaternius Zombie Apocalypse Kit (CC0): Characters_Matt.glb")
+    char_dir = ROOT / "assets/models/characters/quaternius_zombie_apocalypse_kit"
+    char_dir.mkdir(parents=True, exist_ok=True)
+    matt_raw = http_get_bytes(QUATERNIUS_MATT_URL, timeout=60)
+    matt_glb = char_dir / "Characters_Matt.glb"
+    convert_embedded_gltf_to_glb(matt_raw, matt_glb)
+    matt_info = inspect_and_optimize_glb(matt_glb)
+    print(f"    anims: {matt_info['animations']}")
+    report["quaternius_zombie_apocalypse_kit"] = [matt_info]
 
-    print("\n2) Kenney Survival Kit (CC0)")
-    surv_zip = download_kenney_zip("survival_kit")
-    report["kenney_survival_kit"] = _extract_selected_from_kenney(
-        surv_zip,
-        ROOT / "assets/models/weapons_loot/kenney_survival",
-        [
-            ("campfire", 2),
-            ("tent", 2),
-            ("box", 2),
-            ("crate", 2),
-            ("barrel", 1),
-            ("workbench", 1),
-            ("chest", 1),
-            ("tool-axe", 1),
-            ("axe", 1),
-            ("lantern", 1),
-            ("bucket", 1),
-        ],
-        fallback_count=8,
-    )
+    # 2) Quaternius Survival Pack — camp props & FPS tools
+    print("\n2) Quaternius Survival Pack (CC0)")
+    surv_dir = ROOT / "assets/models/weapons_loot/quaternius_survival"
+    surv_dir.mkdir(parents=True, exist_ok=True)
+    surv_results: list[dict] = []
+    for fname in PHASE15_SURVIVAL_FILES:
+        url = f"{QUATERNIUS_SHOWCASE_BASE}/survival_pack/{fname}"
+        dest = surv_dir / fname
+        dest.write_bytes(http_get_bytes(url, timeout=30))
+        info = inspect_and_optimize_glb(dest)
+        if fname in ("Axe.glb", "Torch.glb"):
+            print(f"  -- Material axis bounds for {fname}:")
+            analyze_world_space_bounds(dest, print_materials=True)
+        surv_results.append(info)
+    report["quaternius_survival_pack"] = surv_results
 
-    print("\n3) Kenney Mini Characters (CC0)")
-    char_zip = download_kenney_zip("mini_characters")
-    report["kenney_mini_characters"] = _extract_selected_from_kenney(
-        char_zip,
+    # 3) Quaternius Ultimate Stylized Nature Pack — cohesive trees, grass, ferns, bushes, mossy rocks
+    print("\n3) Quaternius Stylized Nature Pack (CC0)")
+    nat_dir = ROOT / "assets/models/nature/quaternius_stylized_nature"
+    nat_dir.mkdir(parents=True, exist_ok=True)
+    nat_results: list[dict] = []
+    for fname in PHASE15_NATURE_FILES:
+        url = f"{QUATERNIUS_SHOWCASE_BASE}/nature_pack/{fname}"
+        dest = nat_dir / fname
+        dest.write_bytes(http_get_bytes(url, timeout=30))
+        nat_results.append(inspect_and_optimize_glb(dest))
+    report["quaternius_stylized_nature"] = nat_results
+
+    # 4) Verify existing Mint airliner stays <=1K
+    print("\n4) Verify existing Mint Airliner (CC0)")
+    airliner = ROOT / "assets/models/pois/commercial_airliner.glb"
+    if airliner.exists():
+        report["mint_poi_airliner"] = inspect_and_optimize_glb(airliner)
+
+    # 5) Clean obsolete clashing Phase 1 assets (replaced by cohesive Quaternius Stylized set)
+    print("\n5) Removing clashing Phase 1 assets replaced in Phase 1.5")
+    for obsolete in [
         ROOT / "assets/models/characters/kenney_mini_characters",
-        [
-            ("character-male-a.glb", 1),
-            ("character-male", 1),
-            ("character-", 1),
-        ],
-        fallback_count=1,
-    )
+        ROOT / "assets/models/weapons_loot/kenney_survival",
+        ROOT / "assets/models/nature/kenney_nature",
+        ROOT / "assets/textures/polyhaven",
+        ROOT / "assets/models/weapons_loot/mint_rustic_axe.glb",
+        ROOT / "assets/models/weapons_loot/mint_flashlight.glb",
+    ]:
+        if obsolete.is_dir():
+            shutil.rmtree(obsolete)
+            print(f"  [removed dir] {obsolete.relative_to(ROOT)}")
+        elif obsolete.is_file():
+            obsolete.unlink()
+            print(f"  [removed file] {obsolete.relative_to(ROOT)}")
 
-    print("\n4) Mint Direct CC0 GLBs (Airliner, Rustic Wood Axe, 6V Lantern Torch)")
-    report["mint_direct"] = fetch_mint_glbs()
-
-    print("\n5) Poly Haven 1K CC0 PBR (forest_leaves_02)")
-    report["polyhaven_forest_leaves_02"] = fetch_polyhaven_forest_floor()
-
-    report_path = DOWNLOADS_DIR / "phase1_fetch_report.json"
+    DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    report_path = DOWNLOADS_DIR / "phase15_fetch_report.json"
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(f"\n=== FETCH COMPLETE === Report saved: {report_path}")
+    print(f"\n=== PHASE 1.5 FETCH COMPLETE === Report: {report_path}")
     return 0
 
 
@@ -541,11 +492,9 @@ def cmd_list(phase: int | None) -> int:
     assets = data.get("assets", [])
     if phase is not None:
         assets = [a for a in assets if a.get("phase_target") == phase]
-
     if not assets:
         print("Eslesen varlik bulunamadi.")
         return 0
-
     header = f"{'ID':<34} {'PH':>2} {'STATUS':<12} {'TOKEN':<6} {'LICENSE':<22} SOURCE"
     print(header)
     print("-" * len(header))
@@ -563,12 +512,11 @@ def cmd_search_polyhaven(query: str) -> int:
     raw = http_get_bytes("https://api.polyhaven.com/assets?t=textures", timeout=20)
     assets = json.loads(raw.decode("utf-8"))
     q = query.lower()
-    matches = []
-    for asset_id, meta in assets.items():
-        haystack = f"{asset_id} {meta.get('name', '')} {' '.join(meta.get('tags', []))}".lower()
-        if q in haystack:
-            matches.append((asset_id, meta.get("name", asset_id)))
-
+    matches = [
+        (aid, meta.get("name", aid))
+        for aid, meta in assets.items()
+        if q in f"{aid} {meta.get('name', '')} {' '.join(meta.get('tags', []))}".lower()
+    ]
     print(f"Poly Haven '{query}' sonuclari ({min(len(matches), 20)}/{len(matches)}):")
     for aid, name in matches[:20]:
         print(f"  - {aid}: {name} (https://polyhaven.com/a/{aid}) [CC0, 1K sec]")
@@ -584,7 +532,6 @@ def cmd_search_sketchfab(query: str) -> int:
         headers["Authorization"] = f"Token {token}"
     else:
         print("Bilgi: SKETCHFAB_API_TOKEN tanimli degil; yalnizca genel arama yapiliyor (indirme icin token gerekir).")
-
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
@@ -592,7 +539,6 @@ def cmd_search_sketchfab(query: str) -> int:
     except urllib.error.URLError as exc:
         print(f"Sketchfab API hatasi: {exc}", file=sys.stderr)
         return 1
-
     results = payload.get("results", [])
     print(f"Sketchfab '{query}' indirilebilir sonuclari ({len(results)}):")
     for item in results[:15]:
@@ -609,16 +555,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Deadzone zero-budget asset manifest & API helper")
     parser.add_argument("--list", action="store_true", help="List manifest entries")
     parser.add_argument("--phase", type=int, default=None, help="Filter --list by phase_target")
-    parser.add_argument("--fetch-phase1", action="store_true", help="Download & optimize Phase 1 CC0 assets")
+    parser.add_argument("--fetch-phase15", action="store_true", help="Fetch cohesive Quaternius CC0 assets for Phase 1.5")
     parser.add_argument("--inspect-glb", metavar="PATH", help="Inspect/downscale a single GLB file")
     parser.add_argument("--search-polyhaven", metavar="QUERY", help="Search Poly Haven CC0 textures")
     parser.add_argument("--search-sketchfab", metavar="QUERY", help="Search downloadable Sketchfab models")
     args = parser.parse_args()
 
-    if args.fetch_phase1:
-        return cmd_fetch_phase1()
+    if args.fetch_phase15:
+        return cmd_fetch_phase15()
     if args.inspect_glb:
         inspect_and_optimize_glb(Path(args.inspect_glb))
+        analyze_world_space_bounds(Path(args.inspect_glb), print_materials=True)
         return 0
     if args.search_polyhaven:
         return cmd_search_polyhaven(args.search_polyhaven)

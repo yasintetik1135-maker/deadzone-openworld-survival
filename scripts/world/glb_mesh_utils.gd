@@ -1,7 +1,8 @@
 class_name GlbMeshUtils
 extends RefCounted
-## Shared helpers for loading GLB models, normalizing scale, setting render layers,
-## and extracting meshes cleanly for MultiMeshInstance3D batching.
+## Shared helpers for loading GLBs, computing transformed world-space AABBs,
+## applying Stylized Atmospheric Survival matte material passes, setting Layer 2 masks,
+## and extracting matte multi-surface meshes for MultiMeshInstance3D batching.
 
 
 static func load_scene(glb_path: String) -> Node3D:
@@ -22,7 +23,6 @@ static func load_scene(glb_path: String) -> Node3D:
 static func compute_visual_aabb(root: Node3D) -> AABB:
 	var result := AABB()
 	var has_aabb := false
-	var inv_root: Transform3D = root.transform.affine_inverse() if root.is_inside_tree() else Transform3D.IDENTITY
 	var stack: Array[Dictionary] = [{"node": root, "xform": Transform3D.IDENTITY}]
 
 	while not stack.is_empty():
@@ -35,8 +35,7 @@ static func compute_visual_aabb(root: Node3D) -> AABB:
 		if n is MeshInstance3D:
 			var mi: MeshInstance3D = n as MeshInstance3D
 			if mi.mesh != null:
-				var mesh_aabb: AABB = mi.mesh.get_aabb()
-				var world_aabb: AABB = cur_xf * mesh_aabb
+				var world_aabb: AABB = cur_xf * mi.mesh.get_aabb()
 				if not has_aabb:
 					result = world_aabb
 					has_aabb = true
@@ -48,8 +47,11 @@ static func compute_visual_aabb(root: Node3D) -> AABB:
 
 	if not has_aabb:
 		return AABB(Vector3.ZERO, Vector3.ONE)
-	var _unused := inv_root
 	return result
+
+
+static func get_visual_height(root: Node3D) -> float:
+	return compute_visual_aabb(root).size.y
 
 
 static func normalize_max_extent(root: Node3D, target_max_extent: float, ground_align: bool = false) -> AABB:
@@ -71,6 +73,56 @@ static func normalize_height(root: Node3D, target_height: float, ground_align: b
 		if ground_align:
 			root.position.y -= bounds.position.y * s
 	return bounds
+
+
+static func clone_matte_material(
+	src_mat: Material,
+	min_roughness: float,
+	metallic_cap: float,
+	specular_val: float,
+	tint: Color
+) -> Material:
+	if not (src_mat is BaseMaterial3D):
+		return src_mat
+	var mat: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D
+	mat.roughness = maxf(mat.roughness, min_roughness)
+	mat.metallic = minf(mat.metallic, metallic_cap)
+	mat.metallic_specular = specular_val
+	if tint != Color.WHITE:
+		mat.albedo_color = mat.albedo_color * tint
+	return mat
+
+
+static func apply_stylized_matte_pass(
+	root: Node,
+	min_roughness: float = 0.82,
+	metallic_cap: float = 0.16,
+	specular_val: float = 0.18,
+	tint: Color = Color.WHITE
+) -> void:
+	if root is MeshInstance3D:
+		var mi: MeshInstance3D = root as MeshInstance3D
+		if mi.material_override != null:
+			mi.material_override = clone_matte_material(
+				mi.material_override,
+				min_roughness,
+				metallic_cap,
+				specular_val,
+				tint
+			)
+		elif mi.mesh != null:
+			var sc: int = mi.mesh.get_surface_count()
+			for s_idx in range(sc):
+				var existing: Material = mi.get_surface_override_material(s_idx)
+				if existing == null:
+					existing = mi.mesh.surface_get_material(s_idx)
+				if existing != null:
+					mi.set_surface_override_material(
+						s_idx,
+						clone_matte_material(existing, min_roughness, metallic_cap, specular_val, tint)
+					)
+	for child in root.get_children():
+		apply_stylized_matte_pass(child, min_roughness, metallic_cap, specular_val, tint)
 
 
 static func set_render_layers_recursive(
@@ -97,12 +149,17 @@ static func find_animation_player(root: Node) -> AnimationPlayer:
 	return null
 
 
-static func extract_all_mesh_instances(glb_path: String) -> Array[Dictionary]:
+static func extract_all_mesh_instances(
+	glb_path: String,
+	matte_min_roughness: float = 0.86,
+	matte_specular: float = 0.14
+) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var root: Node3D = load_scene(glb_path)
 	if root == null:
 		return entries
 
+	var visual_aabb: AABB = compute_visual_aabb(root)
 	var stack: Array[Dictionary] = [{"node": root, "xform": Transform3D.IDENTITY}]
 	while not stack.is_empty():
 		var item: Dictionary = stack.pop_back()
@@ -114,11 +171,27 @@ static func extract_all_mesh_instances(glb_path: String) -> Array[Dictionary]:
 		if n is MeshInstance3D:
 			var mi: MeshInstance3D = n as MeshInstance3D
 			if mi.mesh != null:
+				var cloned_mesh: Mesh = mi.mesh.duplicate() as Mesh
+				var sc: int = cloned_mesh.get_surface_count()
+				for s_idx in range(sc):
+					var surf_mat: Material = mi.get_surface_override_material(s_idx)
+					if surf_mat == null:
+						surf_mat = cloned_mesh.surface_get_material(s_idx)
+					if surf_mat != null:
+						cloned_mesh.surface_set_material(
+							s_idx,
+							clone_matte_material(
+								surf_mat,
+								matte_min_roughness,
+								0.08,
+								matte_specular,
+								Color.WHITE
+							)
+						)
 				entries.append({
-					"mesh": mi.mesh,
+					"mesh": cloned_mesh,
 					"local_transform": cur_xf,
-					"aabb": mi.mesh.get_aabb(),
-					"material_override": mi.material_override,
+					"aabb": visual_aabb,
 				})
 
 		for child in n.get_children():

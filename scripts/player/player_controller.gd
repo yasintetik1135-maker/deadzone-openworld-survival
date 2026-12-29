@@ -1,7 +1,8 @@
 class_name PlayerController
 extends CharacterBody3D
-## Playable CharacterBody3D controller supporting FPS/TPS toggle, mobile touch input,
-## desktop WASD/mouse input, stamina drain/regen, crouching, flashlight, and interaction.
+## Playable CharacterBody3D controller using human-proportioned Quaternius survivor
+## (Characters_Matt.glb, 20 animations), FPS/TPS camera toggle, stamina, flashlight,
+## night rim fill light, and separate swing/interact triggers.
 
 signal stamina_changed(current: float, max_val: float, exhausted: bool)
 signal flashlight_changed(enabled: bool)
@@ -16,9 +17,9 @@ const JUMP_VELOCITY := 5.2
 const GROUND_ACCEL := 14.0
 const AIR_ACCEL := 4.0
 
-const STAND_HEIGHT := 1.75
-const CROUCH_HEIGHT := 1.15
-const CAPSULE_RADIUS := 0.38
+const STAND_HEIGHT := 1.78
+const CROUCH_HEIGHT := 1.18
+const CAPSULE_RADIUS := 0.36
 
 const MAX_STAMINA := 100.0
 const STAMINA_SPRINT_DRAIN := 22.0
@@ -29,8 +30,8 @@ const STAMINA_REGEN_DELAY := 0.85
 const MOUSE_SENSITIVITY := 0.0024
 const TOUCH_SENSITIVITY := 0.0052
 
-const CHARACTER_GLB_PATH := "res://assets/models/characters/kenney_mini_characters/character-male-a.glb"
-const AXE_GLB_PATH := "res://assets/models/weapons_loot/mint_rustic_axe.glb"
+const CHARACTER_GLB_PATH := "res://assets/models/characters/quaternius_zombie_apocalypse_kit/Characters_Matt.glb"
+const AXE_GLB_PATH := "res://assets/models/weapons_loot/quaternius_survival/Axe.glb"
 
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 var _collider: CollisionShape3D
@@ -39,13 +40,16 @@ var _ceiling_ray: RayCast3D
 var _camera_rig: CameraRig
 var _tps_visual: Node3D
 var _tps_anim: AnimationPlayer
+var _tps_night_fill: OmniLight3D
 var _anim_map: Dictionary = {}
 var _current_anim: String = ""
+var _slash_timer: float = 0.0
 
 var _mobile_move := Vector2.ZERO
 var _sprint_toggled: bool = false
 var _is_crouching: bool = false
 var _flashlight_on: bool = false
+var _is_night: bool = false
 var _jump_queued: bool = false
 var _stamina: float = MAX_STAMINA
 var _exhausted: bool = false
@@ -56,8 +60,8 @@ var _prompt_timer: float = 0.0
 
 
 func _ready() -> void:
-	collision_layer = 2  # layer 2 player
-	collision_mask = 1 | 32  # layer 1 world + layer 6 building
+	collision_layer = 2
+	collision_mask = 1 | 32
 	floor_snap_length = 0.25
 
 	_setup_collision()
@@ -98,9 +102,10 @@ func _setup_tps_visual() -> void:
 	if char_model == null:
 		return
 
-	# Kenney Mini Characters face +Z -> rotate 180 deg so back faces TPS camera looking down -Z
-	GlbMeshUtils.normalize_height(char_model, 1.72, true)
+	# Human-proportioned Quaternius survivor (faces +Z -> rotate 180 deg so back faces TPS camera)
+	GlbMeshUtils.normalize_height(char_model, STAND_HEIGHT, true)
 	char_model.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+	GlbMeshUtils.apply_stylized_matte_pass(char_model, 0.84, 0.10, 0.16)
 	GlbMeshUtils.set_render_layers_recursive(
 		char_model,
 		1,
@@ -108,12 +113,13 @@ func _setup_tps_visual() -> void:
 	)
 	_tps_visual.add_child(char_model)
 
-	# Attach simple Layer 1 axe prop for TPS visibility
+	# Stylized Layer 1 axe prop at right hip/hand position in TPS mode
 	var tps_axe: Node3D = GlbMeshUtils.load_scene(AXE_GLB_PATH)
 	if tps_axe != null:
-		GlbMeshUtils.normalize_height(tps_axe, 0.65, false)
-		tps_axe.position = Vector3(0.42, 0.92, -0.24)
-		tps_axe.rotation_degrees = Vector3(-35.0, 180.0, 12.0)
+		GlbMeshUtils.normalize_height(tps_axe, 0.62, false)
+		tps_axe.position = Vector3(0.38, 0.94, -0.22)
+		tps_axe.rotation_degrees = Vector3(-28.0, -48.0, 12.0)
+		GlbMeshUtils.apply_stylized_matte_pass(tps_axe, 0.78, 0.28, 0.24)
 		GlbMeshUtils.set_render_layers_recursive(
 			tps_axe,
 			1,
@@ -121,14 +127,27 @@ func _setup_tps_visual() -> void:
 		)
 		_tps_visual.add_child(tps_axe)
 
+	# Subtle moonlit fill light so TPS character stays readable at night without disappearing
+	_tps_night_fill = OmniLight3D.new()
+	_tps_night_fill.name = "TpsNightFill"
+	_tps_night_fill.position = Vector3(0.0, 1.55, 1.05)
+	_tps_night_fill.light_color = Color(0.62, 0.76, 1.0)
+	_tps_night_fill.light_energy = 0.55
+	_tps_night_fill.omni_range = 3.8
+	_tps_night_fill.omni_attenuation = 1.6
+	_tps_night_fill.shadow_enabled = false
+	_tps_night_fill.visible = false
+	_tps_visual.add_child(_tps_night_fill)
+
 	_tps_anim = GlbMeshUtils.find_animation_player(char_model)
 	if _tps_anim != null:
 		var available: PackedStringArray = _tps_anim.get_animation_list()
-		_anim_map["idle"] = _find_best_anim(available, ["idle"])
-		_anim_map["walk"] = _find_best_anim(available, ["walk"])
-		_anim_map["sprint"] = _find_best_anim(available, ["sprint", "run", "walk"])
-		_anim_map["jump"] = _find_best_anim(available, ["jump", "fall"])
-		_anim_map["crouch"] = _find_best_anim(available, ["crouch", "idle"])
+		_anim_map["idle"] = _find_best_anim(available, ["Idle", "idle"])
+		_anim_map["walk"] = _find_best_anim(available, ["Walk", "walk"])
+		_anim_map["sprint"] = _find_best_anim(available, ["Run", "run", "sprint", "Walk"])
+		_anim_map["jump"] = _find_best_anim(available, ["Jump", "Jump_Idle", "jump"])
+		_anim_map["crouch"] = _find_best_anim(available, ["Duck", "crouch", "Idle"])
+		_anim_map["slash"] = _find_best_anim(available, ["Slash", "Stab", "Punch"])
 		_set_anim_loop(_anim_map.get("idle", ""))
 		_set_anim_loop(_anim_map.get("walk", ""))
 		_set_anim_loop(_anim_map.get("sprint", ""))
@@ -157,7 +176,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("toggle_flashlight"):
 		toggle_flashlight()
 	elif event.is_action_pressed("interact"):
-		trigger_interact_or_swing()
+		trigger_interact()
 	elif event.is_action_pressed("jump"):
 		request_jump()
 	elif event.is_action_pressed("primary_action"):
@@ -165,7 +184,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 			else:
-				_camera_rig.trigger_axe_swing()
+				trigger_axe_swing()
 
 
 func _physics_process(delta: float) -> void:
@@ -178,11 +197,9 @@ func _physics_process(delta: float) -> void:
 	var wants_sprint: bool = (_sprint_toggled or Input.is_action_pressed("sprint")) and not _is_crouching
 	var can_sprint: bool = wants_sprint and is_moving and not _exhausted and _stamina > 0.5
 
-	# Apply gravity
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
 
-	# Jump check
 	if _jump_queued:
 		_jump_queued = false
 		if is_on_floor() and _stamina >= STAMINA_JUMP_COST and not _exhausted:
@@ -191,7 +208,6 @@ func _physics_process(delta: float) -> void:
 			velocity.y = JUMP_VELOCITY
 			_consume_stamina(STAMINA_JUMP_COST)
 
-	# Horizontal velocity
 	var target_speed: float = WALK_SPEED
 	if _is_crouching:
 		target_speed = CROUCH_SPEED
@@ -211,7 +227,6 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 
-	# Stamina update
 	if can_sprint and is_on_floor():
 		_consume_stamina(STAMINA_SPRINT_DRAIN * delta)
 	else:
@@ -233,6 +248,9 @@ func _physics_process(delta: float) -> void:
 
 	if _camera_rig != null:
 		_camera_rig.update_procedural_motion(delta, speed_ratio, is_on_floor(), _is_crouching)
+
+	if _slash_timer > 0.0:
+		_slash_timer = maxf(0.0, _slash_timer - delta)
 
 	_update_tps_animation(horiz_speed, can_sprint)
 	_update_stance_label(horiz_speed, can_sprint)
@@ -280,7 +298,22 @@ func toggle_flashlight() -> void:
 	flashlight_changed.emit(_flashlight_on)
 
 
-func trigger_interact_or_swing() -> void:
+func set_night_mode(is_night: bool) -> void:
+	_is_night = is_night
+	if _camera_rig != null:
+		_camera_rig.set_night_mode(is_night)
+	_update_tps_night_fill()
+
+
+func trigger_axe_swing() -> void:
+	if _camera_rig != null:
+		_camera_rig.trigger_axe_swing()
+	if _tps_visual != null and _tps_visual.visible and _slash_timer <= 0.0:
+		_slash_timer = 0.45
+		_play_anim("slash")
+
+
+func trigger_interact() -> void:
 	if _camera_rig == null:
 		return
 	var target: Node = _camera_rig.get_interact_target()
@@ -289,8 +322,6 @@ func trigger_interact_or_swing() -> void:
 		if typeof(msg) == TYPE_STRING and not str(msg).is_empty():
 			status_message.emit(str(msg))
 		_refresh_interact_prompt()
-	else:
-		_camera_rig.trigger_axe_swing()
 
 
 func _set_crouch_state(crouching: bool) -> void:
@@ -326,6 +357,12 @@ func _on_camera_mode_changed(mode: int) -> void:
 		_camera_rig.set_camera_mode(mode)
 	if _tps_visual != null:
 		_tps_visual.visible = (mode == GameConfig.CameraMode.TPS)
+	_update_tps_night_fill()
+
+
+func _update_tps_night_fill() -> void:
+	if _tps_night_fill != null:
+		_tps_night_fill.visible = _is_night and (GameConfig.camera_mode == GameConfig.CameraMode.TPS)
 
 
 func _refresh_interact_prompt() -> void:
@@ -362,6 +399,8 @@ func _update_stance_label(horiz_speed: float, is_sprinting: bool) -> void:
 func _update_tps_animation(horiz_speed: float, is_sprinting: bool) -> void:
 	if _tps_anim == null or _tps_visual == null or not _tps_visual.visible:
 		return
+	if _slash_timer > 0.0:
+		return
 	if not is_on_floor():
 		_play_anim("jump")
 	elif _is_crouching:
@@ -377,11 +416,11 @@ func _update_tps_animation(horiz_speed: float, is_sprinting: bool) -> void:
 func _find_best_anim(available: PackedStringArray, candidates: Array[String]) -> String:
 	for cand in candidates:
 		for name_str in available:
-			if str(name_str).to_lower() == cand:
+			if str(name_str) == cand:
 				return str(name_str)
 	for cand in candidates:
 		for name_str in available:
-			if cand in str(name_str).to_lower():
+			if cand.to_lower() in str(name_str).to_lower():
 				return str(name_str)
 	return ""
 
@@ -401,7 +440,7 @@ func _play_anim(key: String) -> void:
 	if target.is_empty() or target == _current_anim:
 		return
 	_current_anim = target
-	_tps_anim.play(target, 0.15)
+	_tps_anim.play(target, 0.14)
 
 
 func is_crouching() -> bool:
