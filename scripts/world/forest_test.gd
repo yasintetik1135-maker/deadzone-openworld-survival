@@ -37,6 +37,7 @@ var _mood: int = LightingMood.DAY
 var _static_colliders: StaticBody3D
 var _canopy_cam_blockers: StaticBody3D
 var _smoke_tex: GradientTexture2D
+var _smoke_mats: Array[StandardMaterial3D] = []
 var _bark_diff: Texture2D
 var _bark_norm: Texture2D
 
@@ -190,8 +191,8 @@ func _is_inside_airliner_footprint(p: Vector2, pad: float) -> bool:
 
 func _build_soft_puff_texture() -> GradientTexture2D:
 	var grad := Gradient.new()
-	grad.colors = PackedColorArray([Color(1.0, 1.0, 1.0, 0.72), Color(1.0, 1.0, 1.0, 0.0)])
-	grad.offsets = PackedFloat32Array([0.0, 1.0])
+	grad.colors = PackedColorArray([Color(1.0, 1.0, 1.0, 0.58), Color(1.0, 1.0, 1.0, 0.22), Color(1.0, 1.0, 1.0, 0.0)])
+	grad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
 	var tex := GradientTexture2D.new()
 	tex.gradient = grad
 	tex.fill = GradientTexture2D.FILL_RADIAL
@@ -240,6 +241,7 @@ func _apply_mood(mood: int) -> void:
 	var label := "Gündüz"
 	var highlighted := false
 
+	var smoke_tint := Color(0.66, 0.68, 0.70, 0.78)
 	if mood == LightingMood.DAY:
 		_sky_mat.sky_top_color = Color(0.28, 0.44, 0.62)
 		_sky_mat.sky_horizon_color = Color(0.64, 0.72, 0.78)
@@ -253,6 +255,7 @@ func _apply_mood(mood: int) -> void:
 		_env.ambient_light_energy = 0.62
 		_env.fog_light_color = Color(0.56, 0.64, 0.70)
 		_env.fog_density = 0.0080
+		smoke_tint = Color(0.66, 0.68, 0.70, 0.78)
 		label = "Gündüz"
 	elif mood == LightingMood.SUNSET:
 		_sky_mat.sky_top_color = Color(0.22, 0.20, 0.34)
@@ -267,6 +270,7 @@ func _apply_mood(mood: int) -> void:
 		_env.ambient_light_energy = 0.52
 		_env.fog_light_color = Color(0.72, 0.50, 0.36)
 		_env.fog_density = 0.0092
+		smoke_tint = Color(0.56, 0.44, 0.38, 0.66)
 		label = "Gün Batımı"
 		highlighted = true
 	else:
@@ -282,8 +286,12 @@ func _apply_mood(mood: int) -> void:
 		_env.ambient_light_energy = 0.56
 		_env.fog_light_color = Color(0.08, 0.12, 0.22)
 		_env.fog_density = 0.0102
+		smoke_tint = Color(0.10, 0.12, 0.18, 0.34)
 		label = "Gece"
 		highlighted = true
+
+	for smat in _smoke_mats:
+		smat.albedo_color = smoke_tint
 
 	if _player != null:
 		_player.set_lighting_mood(mood)
@@ -584,13 +592,13 @@ func _create_smoke_particles(
 	proc.initial_velocity_max = 2.6
 	proc.gravity = Vector3(0.2, 0.35, 0.0)
 	proc.scale_min = 0.65
-	proc.scale_max = 1.85
+	proc.scale_max = 1.45
 
 	var ramp := Gradient.new()
 	ramp.colors = PackedColorArray([
 		Color(tint.r, tint.g, tint.b, 0.0),
 		Color(tint.r, tint.g, tint.b, tint.a),
-		Color(tint.r * 1.15, tint.g * 1.15, tint.b * 1.15, 0.0),
+		Color(tint.r, tint.g, tint.b, 0.0),
 	])
 	ramp.offsets = PackedFloat32Array([0.0, 0.25, 1.0])
 	var ramp_tex := GradientTexture1D.new()
@@ -602,10 +610,12 @@ func _create_smoke_particles(
 	quad.size = Vector2(quad_size, quad_size)
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color(0.66, 0.68, 0.70, 0.78)
 	mat.albedo_texture = _smoke_tex
+	_smoke_mats.append(mat)
 	quad.material = mat
 	particles.draw_pass_1 = quad
 	return particles
@@ -1345,4 +1355,4 @@ func _spawn_player_and_hud() -> void:
 	add_child(_hud)
 	_hud.bind_player(_player, AIRLINER_POS, CAMP_POS)
 	_hud.lighting_mood_cycle_requested.connect(_cycle_mood)
-	_hud.show_toast("v0.1.8-multitouch-and-tps-fix: Çoklu dokunma, TPS fener/balta & animasyonlar aktif.")
+	_hud.show_toast("v0.1.9-bugfix-and-audit: FPS balta kolu, gece dumanı, TPS eğilme & sol el feneri düzeltildi.")

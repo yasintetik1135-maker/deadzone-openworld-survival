@@ -5,7 +5,7 @@ extends Node3D
 
 const STANDING_EYE_HEIGHT := 1.60
 const CROUCH_EYE_HEIGHT := 1.04
-const CROUCH_TPS_EYE_HEIGHT := 1.42
+const CROUCH_TPS_EYE_HEIGHT := 1.52
 
 const FPS_MIN_PITCH_RAD := deg_to_rad(-78.0)
 const FPS_MAX_PITCH_RAD := deg_to_rad(78.0)
@@ -239,17 +239,7 @@ func _build_flashlight_viewmodel() -> void:
 func _attach_sculpted_survivor_hand(parent_node: Node3D, is_right: bool) -> void:
 	var sign_x: float = 1.0 if is_right else -1.0
 
-	# Matched directly to TPS Adventurer.glb colors (field-grey sleeve, brown leather strap, warm bare skin)
-	var sleeve_mat := StandardMaterial3D.new()
-	sleeve_mat.albedo_color = Color(0.46, 0.48, 0.44)
-	sleeve_mat.roughness = 0.92
-	sleeve_mat.metallic_specular = 0.06
-
-	var cuff_mat := StandardMaterial3D.new()
-	cuff_mat.albedo_color = Color(0.20, 0.14, 0.09)
-	cuff_mat.roughness = 0.88
-	cuff_mat.metallic_specular = 0.12
-
+	# Matched directly to TPS Adventurer.glb warm-tan bare arms (no long detached sleeve pipe)
 	var skin_mat := StandardMaterial3D.new()
 	skin_mat.albedo_color = Color(0.76, 0.58, 0.44)
 	skin_mat.roughness = 0.86
@@ -262,77 +252,52 @@ func _attach_sculpted_survivor_hand(parent_node: Node3D, is_right: bool) -> void
 
 	# Compact rounded palm wrapping handle
 	var palm_mesh := BoxMesh.new()
-	palm_mesh.size = Vector3(0.064, 0.056, 0.070)
+	palm_mesh.size = Vector3(0.062, 0.056, 0.068)
 	var palm := MeshInstance3D.new()
 	palm.mesh = palm_mesh
 	palm.material_override = skin_mat
-	palm.position = Vector3(sign_x * 0.012, -0.008, 0.010)
+	palm.position = Vector3(sign_x * 0.010, -0.008, 0.010)
 	hand_root.add_child(palm)
 
 	# Sleek capsule curled fingers hugging opposite side of grip
 	var fingers_mesh := CapsuleMesh.new()
 	fingers_mesh.radius = 0.018
-	fingers_mesh.height = 0.068
+	fingers_mesh.height = 0.066
 	fingers_mesh.radial_segments = 8
 	fingers_mesh.rings = 2
 	var fingers := MeshInstance3D.new()
 	fingers.mesh = fingers_mesh
 	fingers.material_override = skin_mat
-	fingers.position = Vector3(-sign_x * 0.024, -0.006, -0.012)
+	fingers.position = Vector3(-sign_x * 0.022, -0.006, -0.012)
 	fingers.rotation_degrees = Vector3(0.0, sign_x * 16.0, sign_x * 10.0)
 	hand_root.add_child(fingers)
 
 	# Natural capsule thumb resting upward along handle/switch
 	var thumb_mesh := CapsuleMesh.new()
 	thumb_mesh.radius = 0.013
-	thumb_mesh.height = 0.056
+	thumb_mesh.height = 0.054
 	thumb_mesh.radial_segments = 8
 	thumb_mesh.rings = 2
 	var thumb := MeshInstance3D.new()
 	thumb.mesh = thumb_mesh
 	thumb.material_override = skin_mat
-	thumb.position = Vector3(sign_x * 0.020, 0.026, -0.014)
+	thumb.position = Vector3(sign_x * 0.018, 0.024, -0.014)
 	thumb.rotation_degrees = Vector3(76.0, -sign_x * 20.0, 0.0)
 	hand_root.add_child(thumb)
 
-	# Bare wrist connecting palm to leather strap
-	var wrist_mesh := CapsuleMesh.new()
-	wrist_mesh.radius = 0.032
-	wrist_mesh.height = 0.072
-	wrist_mesh.radial_segments = 8
-	wrist_mesh.rings = 2
-	var wrist := MeshInstance3D.new()
-	wrist.mesh = wrist_mesh
-	wrist.material_override = skin_mat
-	wrist.position = Vector3(sign_x * 0.024, -0.028, 0.050)
-	wrist.rotation_degrees = Vector3(60.0, sign_x * 18.0, -sign_x * 10.0)
-	hand_root.add_child(wrist)
-
-	# Dark brown leather wrist strap/cuff matching TPS belt & boots
-	var cuff_mesh := CylinderMesh.new()
-	cuff_mesh.top_radius = 0.038
-	cuff_mesh.bottom_radius = 0.042
-	cuff_mesh.height = 0.032
-	cuff_mesh.radial_segments = 8
-	var cuff := MeshInstance3D.new()
-	cuff.mesh = cuff_mesh
-	cuff.material_override = cuff_mat
-	cuff.position = Vector3(sign_x * 0.036, -0.046, 0.082)
-	cuff.rotation_degrees = Vector3(60.0, sign_x * 18.0, -sign_x * 10.0)
-	hand_root.add_child(cuff)
-
-	# Tapered weathered field-grey forearm sleeve matching TPS Adventurer_Body
-	var sleeve_mesh := CylinderMesh.new()
-	sleeve_mesh.top_radius = 0.042
-	sleeve_mesh.bottom_radius = 0.056
-	sleeve_mesh.height = 0.30
-	sleeve_mesh.radial_segments = 8
-	var sleeve := MeshInstance3D.new()
-	sleeve.mesh = sleeve_mesh
-	sleeve.material_override = sleeve_mat
-	sleeve.position = Vector3(sign_x * 0.090, -0.128, 0.218)
-	sleeve.rotation_degrees = Vector3(60.0, sign_x * 20.0, -sign_x * 10.0)
-	hand_root.add_child(sleeve)
+	# Single continuous bare wrist/forearm stub overlapping cleanly inside palm (no gap, never clips near plane)
+	var forearm_mesh := CapsuleMesh.new()
+	forearm_mesh.radius = 0.029
+	forearm_mesh.height = 0.145
+	forearm_mesh.radial_segments = 8
+	forearm_mesh.rings = 2
+	var forearm_stub := MeshInstance3D.new()
+	forearm_stub.name = "ForearmStub"
+	forearm_stub.mesh = forearm_mesh
+	forearm_stub.material_override = skin_mat
+	forearm_stub.position = Vector3(sign_x * 0.022, -0.032, 0.062)
+	forearm_stub.rotation_degrees = Vector3(68.0, sign_x * 14.0, -sign_x * 8.0)
+	hand_root.add_child(forearm_stub)
 
 	GlbMeshUtils.set_render_layers_recursive(
 		hand_root,
@@ -416,8 +381,20 @@ func _clamp_pitch(pitch_val: float) -> float:
 	return clampf(pitch_val, FPS_MIN_PITCH_RAD, FPS_MAX_PITCH_RAD)
 
 
+func reset_viewmodel_poses() -> void:
+	_swing_timer = 0.0
+	_bob_phase = 0.0
+	if _axe_pivot != null:
+		_axe_pivot.position = _axe_rest_pos
+		_axe_pivot.rotation = _axe_rest_rot
+	if _flashlight_pivot != null:
+		_flashlight_pivot.position = _flash_rest_pos
+		_flashlight_pivot.rotation = _flash_rest_rot
+
+
 func set_camera_mode(mode: int) -> void:
 	_current_mode = mode
+	reset_viewmodel_poses()
 	_pitch_rad = _clamp_pitch(_pitch_rad)
 	if _head_pivot != null:
 		_head_pivot.rotation.x = _pitch_rad
@@ -514,7 +491,7 @@ func _apply_flashlight_state() -> void:
 
 
 func trigger_axe_swing() -> void:
-	if _swing_timer <= 0.0:
+	if _current_mode == GameConfig.CameraMode.FPS and _swing_timer <= 0.0:
 		_swing_timer = _swing_duration
 
 
@@ -545,8 +522,8 @@ func update_procedural_motion(
 		_swing_timer = maxf(0.0, _swing_timer - delta)
 		var t: float = 1.0 - (_swing_timer / _swing_duration)
 		var arc: float = sin(t * PI)
-		swing_rot = Vector3(deg_to_rad(-48.0) * arc, deg_to_rad(24.0) * arc, deg_to_rad(32.0) * arc)
-		swing_off = Vector3(-0.10 * arc, 0.05 * arc, -0.15 * arc)
+		swing_rot = Vector3(deg_to_rad(-36.0) * arc, deg_to_rad(14.0) * arc, deg_to_rad(20.0) * arc)
+		swing_off = Vector3(-0.07 * arc, 0.02 * arc, -0.08 * arc)
 
 	if _axe_pivot != null:
 		_axe_pivot.position = _axe_rest_pos + Vector3(bob_x, bob_y, 0.0) + swing_off
