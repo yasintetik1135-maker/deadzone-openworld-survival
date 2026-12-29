@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate assets_manifest.json, CREDITS.md, and export_presets.cfg for CI."""
+"""Validate assets_manifest.json, CREDITS.md, textures <=1K, and export_presets.cfg for CI."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = ROOT / "assets_manifest.json"
 CREDITS_PATH = ROOT / "CREDITS.md"
 EXPORT_PRESETS_PATH = ROOT / "export_presets.cfg"
+ASSETS_DIR = ROOT / "assets"
 
 REQUIRED_TOP_KEYS = {
     "schema_version",
@@ -51,6 +52,7 @@ REQUIRED_ASSET_KEYS = {
 VALID_STATUSES = {"placeholder", "downloaded", "ready", "integrated"}
 VALID_RIG_FAMILIES = {
     "quaternius_humanoid",
+    "kenney_humanoid",
     "mixamo_65_bone",
     "mint_lowpoly",
     "static_mesh",
@@ -58,10 +60,17 @@ VALID_RIG_FAMILIES = {
     "none",
 }
 FORBIDDEN_LICENSE_TOKENS = ("paid", "pirated", "unknown", "proprietary", "unlicensed")
+REAL_ASSET_EXTS = {".glb", ".gltf", ".png", ".jpg", ".jpeg", ".hdr"}
 
 
 def fail(errors: list[str], msg: str) -> None:
     errors.append(msg)
+
+
+def _res_to_path(res_path: str) -> Path:
+    if res_path.startswith("res://"):
+        return ROOT / res_path[len("res://") :]
+    return ROOT / res_path
 
 
 def validate_manifest(errors: list[str]) -> tuple[dict | None, Counter, Counter, int]:
@@ -153,7 +162,44 @@ def validate_manifest(errors: list[str]) -> tuple[dict | None, Counter, Counter,
             if ref not in credits_text and str(entry.get("name", "")) not in credits_text:
                 fail(errors, f"Asset '{aid}' requires attribution but '{ref}' not found in CREDITS.md")
 
+        if status == "integrated":
+            disk_path = _res_to_path(str(entry.get("local_path", "")))
+            if not disk_path.exists():
+                fail(errors, f"Integrated asset '{aid}' local_path does not exist: {disk_path}")
+            elif disk_path.is_dir():
+                real_files = [
+                    p for p in disk_path.rglob("*")
+                    if p.is_file() and p.suffix.lower() in REAL_ASSET_EXTS
+                ]
+                if not real_files:
+                    fail(errors, f"Integrated asset '{aid}' directory has no real asset files: {disk_path}")
+            elif disk_path.suffix.lower() not in REAL_ASSET_EXTS:
+                fail(errors, f"Integrated asset '{aid}' unexpected extension: {disk_path}")
+
     return data, by_category, by_status, cc_by_required
+
+
+def validate_texture_sizes(errors: list[str]) -> int:
+    if not ASSETS_DIR.exists():
+        return 0
+    try:
+        from PIL import Image
+    except ImportError:
+        return 0
+
+    checked = 0
+    for img_path in sorted(ASSETS_DIR.rglob("*")):
+        if not img_path.is_file() or img_path.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
+            continue
+        checked += 1
+        try:
+            with Image.open(img_path) as im:
+                w, h = im.size
+                if max(w, h) > 1024:
+                    fail(errors, f"Texture exceeds 1K limit ({w}x{h}): {img_path.relative_to(ROOT)}")
+        except Exception as exc:
+            fail(errors, f"Failed to read texture {img_path.relative_to(ROOT)}: {exc}")
+    return checked
 
 
 def validate_export_presets(errors: list[str]) -> None:
@@ -166,16 +212,29 @@ def validate_export_presets(errors: list[str]) -> None:
         ("architectures/arm64-v8a=true", "export_presets.cfg must enable arm64-v8a"),
         ("package/signed=true", "export_presets.cfg must enable package/signed=true"),
         ('include_filter="*.json"', 'export_presets.cfg must include "*.json" so assets_manifest.json is packaged'),
+        ("_raw_assets/*", "export_presets.cfg exclude_filter must include _raw_assets/*"),
     ]
     for needle, err_msg in checks:
         if needle not in text:
             fail(errors, err_msg)
 
 
+def validate_no_godot46_scenes(errors: list[str]) -> None:
+    for ext in ("*.tscn", "*.tres"):
+        for f in ROOT.rglob(ext):
+            if ".godot" in f.parts or "_downloads" in f.parts:
+                continue
+            head = f.read_text(encoding="utf-8", errors="ignore")[:120]
+            if "Starter-Kit-City-Builder" in str(f) or "format=4" in head:
+                fail(errors, f"Disallowed Godot 4.6 scene/resource detected: {f.relative_to(ROOT)}")
+
+
 def main() -> int:
     errors: list[str] = []
     data, by_category, by_status, cc_by_required = validate_manifest(errors)
+    tex_checked = validate_texture_sizes(errors)
     validate_export_presets(errors)
+    validate_no_godot46_scenes(errors)
 
     if errors:
         print("VALIDATION FAILED:")
@@ -184,10 +243,13 @@ def main() -> int:
         return 1
 
     total = len(data["assets"]) if data else 0
-    print(f"VALIDATION OK: {total} assets | budget_tl=0 | max_texture=1024px | cc_by_required={cc_by_required}")
+    print(
+        f"VALIDATION OK: {total} assets | budget_tl=0 | max_texture=1024px "
+        f"(checked {tex_checked} images) | cc_by_required={cc_by_required}"
+    )
     print("  By status:   " + ", ".join(f"{k}={v}" for k, v in sorted(by_status.items())))
     print("  By category: " + ", ".join(f"{k}={v}" for k, v in sorted(by_category.items())))
-    print("  export_presets.cfg: arm64-v8a=true, signed=true, include_filter=\"*.json\" OK")
+    print('  export_presets.cfg: arm64-v8a=true, signed=true, include_filter="*.json", _raw_assets/* excluded OK')
     return 0
 
 

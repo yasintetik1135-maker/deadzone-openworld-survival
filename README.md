@@ -31,7 +31,7 @@ python3 tools/fetch_assets.py --list --phase 2
 
 ## Faz Takibi
 - [x] **Faz 0:** Proje klasör ağacı, `.gitignore`, `assets_manifest.json`, `CREDITS.md`, dünya/biyom mimarisi ([`docs/WORLD_BIOME_ARCHITECTURE.md`](docs/WORLD_BIOME_ARCHITECTURE.md)), `project.godot`, `export_presets.cfg`, GitHub Actions APK CI ve temel boot APK doğrulaması.
-- [ ] **Faz 1:** Oyuncu karakteri, FPS/TPS `CameraRig`, mobil dokunmatik kontroller ve ilk orman test sahnesi.
+- [x] **Faz 1:** Oyuncu karakteri (`CharacterBody3D`, Kenney Mini Characters TPS rig), FPS (`Layer 2` viewmodel: Mint balta & fener) / TPS (`SpringArm3D`) `CameraRig`, çoklu dokunmatik mobil HUD, stamina/fener/gece-gündüz ve `160×160 m` CC0 orman test sahnesi (`v0.1.0-phase1`).
 - [ ] **Faz 2:** `32×32` chunk streaming, `MultiMesh` orman/otoban/şehir ve uçak enkazı.
 - [ ] **Faz 3:** 3 katmanlı zombi sürüsü, yakın dövüş + ateşli silahlar, hayatta kalma, crafting ve inşa.
 - [ ] **Faz 4:** Özel POI mekânları (Tier 1–4), bunker alt-sahneleri ve boss zombiler.

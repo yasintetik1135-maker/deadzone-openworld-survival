@@ -26,8 +26,8 @@ Sketchfab, Poly Pizza veya itch.io üzerinden `CC BY 4.0` lisanslı yeni bir mod
 CC0 1.0 varlıklar yasal olarak atıf zorunluluğu taşımaz; ancak topluluğa açık kaynak katkıları için yaratıcılara teşekkür ederiz:
 
 - **Quaternius** (`https://quaternius.com/`) — *Zombie Apocalypse Kit*, *Modular Streets Pack*, *Ultimate Buildings Pack*, *Medieval Village MegaKit*, *Ultimate Stylized Nature Pack*, *Cars Pack*, *Survival Pack*, *Ultimate Guns Pack*.
-- **Mint** (`https://mint.gg/`) — *Low-Poly Zombie Character* (1.078 üçgen sürü modeli), *Low Poly Zombie*, *Low Poly Zombie Woman* ve kamu binaları (*Abandoned Hospital*, *School*, *Police Station*, *Brick Fire Station*, *Airport Terminal*, *Brick Train Station*, *Neoclassical Bank*, *Public Library*, *Abandoned Apartment*, *Commercial Passenger Airliner*).
-- **Kenney** (`https://kenney.nl/`) — *City Kit (Roads, Commercial, Industrial, Suburban)*, *Graveyard Kit*, *Nature Kit*, *Car Kit*, *Blaster Kit*, *Starter-Kit-City-Builder*.
+- **Mint** (`https://mint.gg/`) — *Low-Poly Zombie Character* (1.078 üçgen sürü modeli), *Low Poly Zombie*, *Low Poly Zombie Woman*, *Rustic Wood Axe* (2.218 üçgen), *6V Lantern Torch* (4.352 üçgen) ve kamu binaları (*Abandoned Hospital*, *School*, *Police Station*, *Brick Fire Station*, *Airport Terminal*, *Brick Train Station*, *Neoclassical Bank*, *Public Library*, *Abandoned Apartment*, *Commercial Passenger Airliner* — 19.904 üçgen, 1K doku).
+- **Kenney** (`https://kenney.nl/`) — *City Kit (Roads, Commercial, Industrial, Suburban)*, *Graveyard Kit*, *Nature Kit* (Faz 1 entegre), *Survival Kit* (Faz 1 entegre), *Mini Characters* (Faz 1 entegre — `character-male-a.glb`), *Car Kit*, *Blaster Kit*, *Starter-Kit-City-Builder* (yalnızca referans / `.glb` — Godot 4.6 sahneleri import edilmez).
 - **KayKit** (`https://kaylousberg.itch.io/`, GitHub `KayKit-Game-Assets`) — *City Builder Bits*, *Dungeon Pack*, *Forest Nature Pack*.
 - **Majadroid** (itch.io) — *3D Apocalyptic Building / City (CC0)*.
 - **Soresa Assets** (itch.io) — *FREE Low Poly Survivor + Zombie*, *FREE Low Poly Ruined City* (lisans dosya bazında doğrulanacak).
