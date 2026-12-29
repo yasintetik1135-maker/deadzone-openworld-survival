@@ -5,11 +5,12 @@ extends Node3D
 
 const STANDING_EYE_HEIGHT := 1.60
 const CROUCH_EYE_HEIGHT := 1.04
+const CROUCH_TPS_EYE_HEIGHT := 1.42
 
 const FPS_MIN_PITCH_RAD := deg_to_rad(-78.0)
 const FPS_MAX_PITCH_RAD := deg_to_rad(78.0)
 const TPS_MIN_PITCH_RAD := deg_to_rad(-35.0)
-const TPS_MAX_PITCH_RAD := deg_to_rad(58.0)
+const TPS_MAX_PITCH_RAD := deg_to_rad(42.0)
 
 const VIEWMODEL_LAYER := 2
 const WORLD_LAYER := 1
@@ -62,6 +63,15 @@ func _process(_delta: float) -> void:
 		_vm_camera.global_transform = _main_camera.global_transform
 	if _vm_root != null and _main_camera != null:
 		_vm_root.global_transform = _main_camera.global_transform
+	# Prevent TPS camera from dipping down into grass blades when crouching or looking up
+	if _current_mode == GameConfig.CameraMode.TPS and _main_camera != null:
+		var owner_body: Node3D = get_parent() as Node3D
+		if owner_body != null:
+			var min_cam_y: float = owner_body.global_position.y + 0.92
+			if _main_camera.global_position.y < min_cam_y:
+				var gp: Vector3 = _main_camera.global_position
+				gp.y = min_cam_y
+				_main_camera.global_position = gp
 
 
 func _build_rig() -> void:
@@ -81,10 +91,10 @@ func _build_rig() -> void:
 
 	_spring_arm = SpringArm3D.new()
 	_spring_arm.name = "SpringArm"
-	_spring_arm.position = Vector3(0.46, 0.30, 0.0)
+	_spring_arm.position = Vector3(0.48, 0.36, 0.0)
 	_spring_arm.spring_length = 3.10
 	_spring_arm.margin = 0.32
-	# Collide with Layer 1 world solids AND Layer 6 pine-canopy camera blockers
+	# Collide with Layer 1 world solids AND Layer 6 canopy camera blockers
 	_spring_arm.collision_mask = 1 | 32
 	var owner_body: CollisionObject3D = get_parent() as CollisionObject3D
 	if owner_body != null:
@@ -96,16 +106,16 @@ func _build_rig() -> void:
 	_tps_anchor.position = Vector3(0.0, 0.0, 3.10)
 	_spring_arm.add_child(_tps_anchor)
 
-	# Soft feathered flashlight cone (energy & range dynamically adapt to Day/Sunset/Night!)
+	# Soft feathered flashlight cone (attenuation prevents close-range white blowout)
 	_flashlight = SpotLight3D.new()
 	_flashlight.name = "FlashlightSpot"
 	_flashlight.position = Vector3(-0.20, -0.14, -0.18)
-	_flashlight.light_color = Color(1.0, 0.94, 0.82)
-	_flashlight.light_energy = 0.75
-	_flashlight.spot_range = 18.0
-	_flashlight.spot_angle = 44.0
-	_flashlight.spot_angle_attenuation = 2.4
-	_flashlight.spot_attenuation = 1.35
+	_flashlight.light_color = Color(1.0, 0.93, 0.80)
+	_flashlight.light_energy = 0.45
+	_flashlight.spot_range = 16.0
+	_flashlight.spot_angle = 48.0
+	_flashlight.spot_angle_attenuation = 3.0
+	_flashlight.spot_attenuation = 1.05
 	_flashlight.shadow_enabled = false
 	_flashlight.visible = false
 	_head_pivot.add_child(_flashlight)
@@ -200,7 +210,7 @@ func _build_axe_viewmodel() -> void:
 		)
 		_axe_pivot.add_child(axe_scene)
 
-	_attach_sculpted_gloved_hand(_axe_pivot, true)
+	_attach_sculpted_survivor_hand(_axe_pivot, true)
 
 
 func _build_flashlight_viewmodel() -> void:
@@ -223,84 +233,104 @@ func _build_flashlight_viewmodel() -> void:
 		)
 		_flashlight_pivot.add_child(flash_scene)
 
-	_attach_sculpted_gloved_hand(_flashlight_pivot, false)
+	_attach_sculpted_survivor_hand(_flashlight_pivot, false)
 
 
-func _attach_sculpted_gloved_hand(parent_node: Node3D, is_right: bool) -> void:
+func _attach_sculpted_survivor_hand(parent_node: Node3D, is_right: bool) -> void:
 	var sign_x: float = 1.0 if is_right else -1.0
 
+	# Matched directly to TPS Adventurer.glb colors (field-grey sleeve, brown leather strap, warm bare skin)
 	var sleeve_mat := StandardMaterial3D.new()
-	sleeve_mat.albedo_color = Color(0.20, 0.27, 0.18)
+	sleeve_mat.albedo_color = Color(0.46, 0.48, 0.44)
 	sleeve_mat.roughness = 0.92
-	sleeve_mat.metallic_specular = 0.10
+	sleeve_mat.metallic_specular = 0.06
 
 	var cuff_mat := StandardMaterial3D.new()
-	cuff_mat.albedo_color = Color(0.14, 0.16, 0.17)
+	cuff_mat.albedo_color = Color(0.20, 0.14, 0.09)
 	cuff_mat.roughness = 0.88
-	cuff_mat.metallic_specular = 0.14
+	cuff_mat.metallic_specular = 0.12
 
-	var glove_mat := StandardMaterial3D.new()
-	glove_mat.albedo_color = Color(0.22, 0.24, 0.25)
-	glove_mat.roughness = 0.82
-	glove_mat.metallic_specular = 0.20
+	var skin_mat := StandardMaterial3D.new()
+	skin_mat.albedo_color = Color(0.76, 0.58, 0.44)
+	skin_mat.roughness = 0.86
+	skin_mat.metallic_specular = 0.08
 
 	var hand_root := Node3D.new()
-	hand_root.name = "RightGlovedHand" if is_right else "LeftGlovedHand"
+	hand_root.name = "RightSurvivorHand" if is_right else "LeftSurvivorHand"
 	hand_root.position = Vector3(0.0, 0.015, 0.012) if is_right else Vector3(0.0, -0.018, 0.045)
 	parent_node.add_child(hand_root)
 
-	# Contoured palm wrapping handle
+	# Compact rounded palm wrapping handle
 	var palm_mesh := BoxMesh.new()
-	palm_mesh.size = Vector3(0.072, 0.068, 0.080)
+	palm_mesh.size = Vector3(0.064, 0.056, 0.070)
 	var palm := MeshInstance3D.new()
 	palm.mesh = palm_mesh
-	palm.material_override = glove_mat
-	palm.position = Vector3(sign_x * 0.012, -0.008, 0.012)
+	palm.material_override = skin_mat
+	palm.position = Vector3(sign_x * 0.012, -0.008, 0.010)
 	hand_root.add_child(palm)
 
-	# Curled fingers hugging opposite side of grip
-	var fingers_mesh := BoxMesh.new()
-	fingers_mesh.size = Vector3(0.040, 0.064, 0.052)
+	# Sleek capsule curled fingers hugging opposite side of grip
+	var fingers_mesh := CapsuleMesh.new()
+	fingers_mesh.radius = 0.018
+	fingers_mesh.height = 0.068
+	fingers_mesh.radial_segments = 8
+	fingers_mesh.rings = 2
 	var fingers := MeshInstance3D.new()
 	fingers.mesh = fingers_mesh
-	fingers.material_override = glove_mat
-	fingers.position = Vector3(-sign_x * 0.026, -0.006, -0.010)
+	fingers.material_override = skin_mat
+	fingers.position = Vector3(-sign_x * 0.024, -0.006, -0.012)
 	fingers.rotation_degrees = Vector3(0.0, sign_x * 16.0, sign_x * 10.0)
 	hand_root.add_child(fingers)
 
-	# Angled thumb resting upward along handle/switch
-	var thumb_mesh := BoxMesh.new()
-	thumb_mesh.size = Vector3(0.028, 0.026, 0.058)
+	# Natural capsule thumb resting upward along handle/switch
+	var thumb_mesh := CapsuleMesh.new()
+	thumb_mesh.radius = 0.013
+	thumb_mesh.height = 0.056
+	thumb_mesh.radial_segments = 8
+	thumb_mesh.rings = 2
 	var thumb := MeshInstance3D.new()
 	thumb.mesh = thumb_mesh
-	thumb.material_override = glove_mat
-	thumb.position = Vector3(sign_x * 0.020, 0.028, -0.016)
-	thumb.rotation_degrees = Vector3(16.0, -sign_x * 20.0, 0.0)
+	thumb.material_override = skin_mat
+	thumb.position = Vector3(sign_x * 0.020, 0.026, -0.014)
+	thumb.rotation_degrees = Vector3(76.0, -sign_x * 20.0, 0.0)
 	hand_root.add_child(thumb)
 
-	# Wrist cuff ring
+	# Bare wrist connecting palm to leather strap
+	var wrist_mesh := CapsuleMesh.new()
+	wrist_mesh.radius = 0.032
+	wrist_mesh.height = 0.072
+	wrist_mesh.radial_segments = 8
+	wrist_mesh.rings = 2
+	var wrist := MeshInstance3D.new()
+	wrist.mesh = wrist_mesh
+	wrist.material_override = skin_mat
+	wrist.position = Vector3(sign_x * 0.024, -0.028, 0.050)
+	wrist.rotation_degrees = Vector3(60.0, sign_x * 18.0, -sign_x * 10.0)
+	hand_root.add_child(wrist)
+
+	# Dark brown leather wrist strap/cuff matching TPS belt & boots
 	var cuff_mesh := CylinderMesh.new()
-	cuff_mesh.top_radius = 0.044
-	cuff_mesh.bottom_radius = 0.048
-	cuff_mesh.height = 0.045
+	cuff_mesh.top_radius = 0.038
+	cuff_mesh.bottom_radius = 0.042
+	cuff_mesh.height = 0.032
 	cuff_mesh.radial_segments = 8
 	var cuff := MeshInstance3D.new()
 	cuff.mesh = cuff_mesh
 	cuff.material_override = cuff_mat
-	cuff.position = Vector3(sign_x * 0.032, -0.040, 0.072)
+	cuff.position = Vector3(sign_x * 0.036, -0.046, 0.082)
 	cuff.rotation_degrees = Vector3(60.0, sign_x * 18.0, -sign_x * 10.0)
 	hand_root.add_child(cuff)
 
-	# Tapered matte olive jacket forearm leading cleanly off lower screen edge
+	# Tapered weathered field-grey forearm sleeve matching TPS Adventurer_Body
 	var sleeve_mesh := CylinderMesh.new()
-	sleeve_mesh.top_radius = 0.048
-	sleeve_mesh.bottom_radius = 0.064
+	sleeve_mesh.top_radius = 0.042
+	sleeve_mesh.bottom_radius = 0.056
 	sleeve_mesh.height = 0.30
 	sleeve_mesh.radial_segments = 8
 	var sleeve := MeshInstance3D.new()
 	sleeve.mesh = sleeve_mesh
 	sleeve.material_override = sleeve_mat
-	sleeve.position = Vector3(sign_x * 0.088, -0.125, 0.215)
+	sleeve.position = Vector3(sign_x * 0.090, -0.128, 0.218)
 	sleeve.rotation_degrees = Vector3(60.0, sign_x * 20.0, -sign_x * 10.0)
 	hand_root.add_child(sleeve)
 
@@ -465,18 +495,18 @@ func _apply_flashlight_state() -> void:
 		_flashlight.visible = _flashlight_on
 		if _lighting_mood == 0:
 			# Subtle daytime beam so rocks/trees never blow out into harsh white spots
-			_flashlight.light_energy = 0.72
-			_flashlight.spot_range = 18.0
+			_flashlight.light_energy = 0.45
+			_flashlight.spot_range = 16.0
 		elif _lighting_mood == 1:
-			_flashlight.light_energy = 2.2
-			_flashlight.spot_range = 34.0
+			_flashlight.light_energy = 1.35
+			_flashlight.spot_range = 32.0
 		else:
-			_flashlight.light_energy = 4.0
-			_flashlight.spot_range = 48.0
+			_flashlight.light_energy = 2.35
+			_flashlight.spot_range = 46.0
 
 	if _flashlight_spill != null:
 		_flashlight_spill.visible = _flashlight_on and (_lighting_mood > 0)
-		_flashlight_spill.light_energy = 0.22 if _lighting_mood == 1 else 0.40
+		_flashlight_spill.light_energy = 0.16 if _lighting_mood == 1 else 0.26
 
 	if _torch_lens_mat != null:
 		_torch_lens_mat.emission_enabled = _flashlight_on
@@ -495,7 +525,8 @@ func update_procedural_motion(
 	is_crouching: bool
 ) -> void:
 	if _head_pivot != null:
-		var target_y: float = CROUCH_EYE_HEIGHT if is_crouching else STANDING_EYE_HEIGHT
+		var crouch_h: float = CROUCH_TPS_EYE_HEIGHT if _current_mode == GameConfig.CameraMode.TPS else CROUCH_EYE_HEIGHT
+		var target_y: float = crouch_h if is_crouching else STANDING_EYE_HEIGHT
 		_head_pivot.position.y = lerpf(_head_pivot.position.y, target_y, clampf(delta * 10.0, 0.0, 1.0))
 
 	if _current_mode != GameConfig.CameraMode.FPS:

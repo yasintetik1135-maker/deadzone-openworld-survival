@@ -385,8 +385,9 @@ func _place_airliner() -> void:
 	var ground_y: float = _sample_height(AIRLINER_POS.x, AIRLINER_POS.y)
 	var holder := Node3D.new()
 	holder.name = "CrashedAirliner"
-	holder.position = Vector3(AIRLINER_POS.x, ground_y + 3.65, AIRLINER_POS.y)
-	holder.rotation_degrees = Vector3(4.2, AIRLINER_YAW_DEG, -14.0)
+	# Seated lower into the skid trench to bury white landing gear struts & underside wing-root spikes
+	holder.position = Vector3(AIRLINER_POS.x, ground_y + 2.85, AIRLINER_POS.y)
+	holder.rotation_degrees = Vector3(5.5, AIRLINER_YAW_DEG, -9.5)
 	add_child(holder)
 
 	GlbMeshUtils.normalize_max_extent(plane_root, 30.0, false)
@@ -401,24 +402,39 @@ func _place_airliner() -> void:
 	)
 	holder.add_child(plane_root)
 
+	# Full multi-part collision on Layer 1 (player) | Layer 6 (TPS SpringArm3D camera blocker)
 	var body := StaticBody3D.new()
-	body.collision_layer = 1
+	body.collision_layer = 1 | 32
 	body.collision_mask = 0
 	holder.add_child(body)
 
-	var fuse_col := CollisionShape3D.new()
-	var fuse_box := BoxShape3D.new()
-	fuse_box.size = Vector3(4.2, 4.4, 27.0)
-	fuse_col.shape = fuse_box
-	fuse_col.position = Vector3(0.0, -2.3, 0.0)
-	body.add_child(fuse_col)
+	var airliner_boxes: Array[Dictionary] = [
+		{"size": Vector3(4.6, 5.4, 29.6), "pos": Vector3(0.0, -0.65, 0.0), "rot": Vector3.ZERO},
+		{"size": Vector3(13.2, 1.6, 4.6), "pos": Vector3(-7.2, -1.85, -1.6), "rot": Vector3(0.0, -24.0, 0.0)},
+		{"size": Vector3(13.2, 1.6, 4.6), "pos": Vector3(7.2, -1.85, -1.6), "rot": Vector3(0.0, 24.0, 0.0)},
+		{"size": Vector3(3.1, 3.1, 6.4), "pos": Vector3(-5.0, -3.55, 1.9), "rot": Vector3.ZERO},
+		{"size": Vector3(3.1, 3.1, 6.4), "pos": Vector3(5.0, -3.55, 1.9), "rot": Vector3.ZERO},
+		{"size": Vector3(1.4, 5.6, 6.0), "pos": Vector3(0.0, 2.5, -12.0), "rot": Vector3.ZERO},
+		{"size": Vector3(10.5, 1.2, 3.4), "pos": Vector3(0.0, -0.2, -12.6), "rot": Vector3.ZERO},
+	]
+	for ab in airliner_boxes:
+		var cs := CollisionShape3D.new()
+		var bx := BoxShape3D.new()
+		bx.size = ab["size"] as Vector3
+		cs.shape = bx
+		cs.position = ab["pos"] as Vector3
+		cs.rotation_degrees = ab["rot"] as Vector3
+		body.add_child(cs)
 
-	var wing_col := CollisionShape3D.new()
-	var wing_box := BoxShape3D.new()
-	wing_box.size = Vector3(26.0, 1.4, 4.8)
-	wing_col.shape = wing_box
-	wing_col.position = Vector3(0.0, -3.2, -1.5)
-	body.add_child(wing_col)
+	# Low weathered dirt/rock debris mound masking the left wing-root underside seam
+	var mound_rock: Node3D = GlbMeshUtils.load_scene(NATURE_DIR + "Rock_Moss_3.glb")
+	if mound_rock != null:
+		GlbMeshUtils.normalize_height(mound_rock, 1.05, false)
+		mound_rock.scale = Vector3(mound_rock.scale.x * 1.95, mound_rock.scale.y * 0.62, mound_rock.scale.z * 1.65)
+		GlbMeshUtils.apply_stylized_matte_pass(mound_rock, 0.94, 0.03, 0.08, Color(0.55, 0.48, 0.40))
+		mound_rock.rotation_degrees = Vector3(3.0, 32.0, -4.0)
+		_snap_to_ground_exact(mound_rock, AIRLINER_POS.x + 2.6, AIRLINER_POS.y + 4.2, 0.28)
+		add_child(mound_rock)
 
 	# Low, wide flattened impact berm boulders + scattered small stones around buried nose & wingtip
 	var nose_y: float = _sample_height(NOSE_POS.x, NOSE_POS.y)
@@ -520,13 +536,28 @@ func _place_airliner() -> void:
 		"FirstAidKit.glb",
 		6.0,
 		-10.8,
-		0.48,
+		0.46,
 		22.0,
-		0.008,
+		0.004,
 		"Acil İlk Yardım Çantasını İncele",
-		"Bandaj (x2) ve antiseptik bulundu (Faz 3 envanterine bağlanacak)."
+		"Bandaj (x2) ve antiseptik bulundu (Faz 3 envanterine bağlanacak).",
+		true,
+		Color.WHITE,
+		Vector3(-90.0, 0.0, 0.0)
 	)
-	_place_survival_prop("Backpack.glb", 5.0, -10.4, 0.78, -32.0, 0.015, "Sırt Çantasını İncele", "Pil, su ve işaret fişeği tespit edildi.")
+	_place_survival_prop(
+		"Backpack.glb",
+		5.0,
+		-10.4,
+		0.72,
+		-32.0,
+		0.006,
+		"Sırt Çantasını İncele",
+		"Pil, su ve işaret fişeği tespit edildi.",
+		true,
+		Color.WHITE,
+		Vector3(-90.0, 0.0, 0.0)
+	)
 	_place_survival_prop("GasCan.glb", 6.9, -10.3, 0.58, 12.0, 0.002, "", "")
 
 
@@ -581,17 +612,17 @@ func _create_smoke_particles(
 
 
 func _place_survival_camp() -> void:
-	# Entire camp clearing is flattened to y=0.0 and every prop sits cleanly on exact ground height
+	# Entire camp clearing is flattened to y=0.0 and every prop sits flat on exact ground height
 	_place_survival_prop("Tent.glb", CAMP_POS.x - 4.0, CAMP_POS.y - 1.6, 2.35, 34.0, 0.02, "", "")
-	_place_survival_prop("Backpack.glb", CAMP_POS.x - 2.3, CAMP_POS.y + 0.6, 0.72, -48.0, 0.015, "", "")
+	_place_survival_prop("Backpack.glb", CAMP_POS.x - 2.3, CAMP_POS.y + 0.6, 0.72, -48.0, 0.006, "", "", true, Color.WHITE, Vector3(-90.0, 0.0, 0.0))
 	_place_survival_prop("PropaneTank.glb", CAMP_POS.x + 2.8, CAMP_POS.y - 1.4, 0.92, 18.0, 0.008, "", "")
 	# Strictly flat upright red GasCan on cleared camp ground (zero grass clipping)
 	_place_survival_prop("GasCan.glb", CAMP_POS.x + 3.2, CAMP_POS.y - 0.7, 0.54, -24.0, 0.002, "", "")
 	# Small tucked muted-olive canteen & tin can right beside backpack/log (no stray blue cylinders)
 	_place_survival_prop("WaterBottle_1.glb", CAMP_POS.x - 1.95, CAMP_POS.y + 0.92, 0.20, 12.0, 0.003, "", "", false, Color(0.45, 0.52, 0.42))
 	_place_survival_prop("Can_Closed.glb", CAMP_POS.x - 1.65, CAMP_POS.y + 0.72, 0.13, 15.0, 0.002, "", "")
-	# Shovel planted naturally at a slight lean into the soil beside tent
-	_place_survival_prop("Shovel.glb", CAMP_POS.x - 2.8, CAMP_POS.y - 3.3, 1.32, 65.0, 0.16, "", "", false, Color.WHITE, Vector3(14.0, 0.0, -8.0))
+	# Shovel lying naturally flat beside tent
+	_place_survival_prop("Shovel.glb", CAMP_POS.x - 2.8, CAMP_POS.y - 3.3, 1.32, 65.0, 0.01, "", "", true, Color.WHITE, Vector3(90.0, 0.0, 0.0))
 	_place_survival_prop(
 		"Radio.glb",
 		CAMP_POS.x + 2.2,
@@ -606,11 +637,14 @@ func _place_survival_camp() -> void:
 		"FirstAidKit.glb",
 		CAMP_POS.x + 2.0,
 		CAMP_POS.y + 1.2,
-		0.44,
+		0.46,
 		14.0,
-		0.008,
+		0.004,
 		"İlk Yardım Çantasını İncele",
-		"Kamp ilk yardım seti hazır."
+		"Kamp ilk yardım seti hazır.",
+		true,
+		Color.WHITE,
+		Vector3(-90.0, 0.0, 0.0)
 	)
 
 	_place_survival_prop("WoodLog.glb", CAMP_POS.x + 0.3, CAMP_POS.y - 2.3, 2.1, 14.0, 0.04, "", "", true)
@@ -991,24 +1025,31 @@ func _scatter_trees(
 		_placed_tree_positions.append(p)
 		_register_obstacle(p, 1.15 if "PineTree" in vname else 0.95)
 
-		# Solid trunk collider on Layer 1 (wider on pines so FPS camera cannot enter low branches)
+		# Solid trunk collider on Layer 1 (wider on pines & dead trees so camera stays clear of low branches)
 		var is_pine: bool = "PineTree" in vname
+		var is_dead: bool = "Dead" in vname
 		var cs := CollisionShape3D.new()
 		var cyl := CylinderShape3D.new()
-		cyl.radius = 1.05 if is_pine else 0.78
+		cyl.radius = 1.15 if is_dead else (1.05 if is_pine else 0.82)
 		cyl.height = 5.8
 		cs.shape = cyl
 		cs.position = Vector3(x, y + 2.9, z)
 		_static_colliders.add_child(cs)
 
-		# Camera-only blocker on Layer 6 so TPS SpringArm3D pulls clear of pine canopies
-		if is_pine:
-			var cam_cs := CollisionShape3D.new()
-			var cam_sph := SphereShape3D.new()
+		# Camera-only blockers on Layer 6 so TPS SpringArm3D pulls clear of pines, dead branches & broadleaf canopies
+		var cam_cs := CollisionShape3D.new()
+		var cam_sph := SphereShape3D.new()
+		if is_dead:
+			cam_sph.radius = 2.05
+			cam_cs.position = Vector3(x, y + 2.8, z)
+		elif is_pine:
 			cam_sph.radius = 1.90
-			cam_cs.shape = cam_sph
 			cam_cs.position = Vector3(x, y + 3.2, z)
-			_canopy_cam_blockers.add_child(cam_cs)
+		else:
+			cam_sph.radius = 1.65
+			cam_cs.position = Vector3(x, y + 3.0, z)
+		cam_cs.shape = cam_sph
+		_canopy_cam_blockers.add_child(cam_cs)
 
 		placed += 1
 
@@ -1304,4 +1345,4 @@ func _spawn_player_and_hud() -> void:
 	add_child(_hud)
 	_hud.bind_player(_player, AIRLINER_POS, CAMP_POS)
 	_hud.lighting_mood_cycle_requested.connect(_cycle_mood)
-	_hud.show_toast("v0.1.7-perf-and-rig: 50-60 FPS optimizasyon, TPS eğilme/zıplama & fener aktif.")
+	_hud.show_toast("v0.1.8-multitouch-and-tps-fix: Çoklu dokunma, TPS fener/balta & animasyonlar aktif.")

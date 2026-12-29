@@ -32,20 +32,28 @@ func is_point_in_capture_zone(screen_pos: Vector2) -> bool:
 	return screen_pos.x < vp_size.x * 0.34 and screen_pos.y > vp_size.y * 0.42
 
 
-func _input(event: InputEvent) -> void:
-	if event is InputEventScreenTouch:
-		var ev: InputEventScreenTouch = event as InputEventScreenTouch
-		if ev.pressed:
-			if _touch_index == -1 and is_point_in_capture_zone(ev.position):
-				_touch_index = ev.index
-				_update_from_screen_pos(ev.position)
-		else:
-			if ev.index == _touch_index:
-				_release()
-	elif event is InputEventScreenDrag:
-		var drag: InputEventScreenDrag = event as InputEventScreenDrag
-		if drag.index == _touch_index:
-			_update_from_screen_pos(drag.position)
+func try_claim_touch(touch_idx: int, screen_pos: Vector2) -> bool:
+	if _touch_index != -1:
+		return false
+	if not is_point_in_capture_zone(screen_pos):
+		return false
+	_touch_index = touch_idx
+	_update_from_screen_pos(screen_pos)
+	return true
+
+
+func handle_touch_release(touch_idx: int) -> bool:
+	if touch_idx != _touch_index:
+		return false
+	_release()
+	return true
+
+
+func handle_drag(touch_idx: int, screen_pos: Vector2) -> bool:
+	if touch_idx != _touch_index:
+		return false
+	_update_from_screen_pos(screen_pos)
+	return true
 
 
 func _update_from_screen_pos(screen_pos: Vector2) -> void:

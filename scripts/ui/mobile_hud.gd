@@ -1,7 +1,9 @@
 class_name MobileHUD
 extends CanvasLayer
 ## Non-overlapping multi-touch HUD for 1560x720 and compact mobile screens.
-## Separate Balta and Etkileşim buttons, 3-mode time-of-day toggle, and minimap radar.
+## Uses a single centralized InputEventScreenTouch/Drag router with independent
+## per-finger touch_index tracking so Joystick + Camera Look + ALL action buttons
+## work simultaneously without Godot Button mouse-emulation blocking index >= 1.
 
 signal lighting_mood_cycle_requested()
 
@@ -18,15 +20,10 @@ var _prompt_label: Label
 var _toast_panel: PanelContainer
 var _toast_label: Label
 
-var _btn_sprint: Button
-var _btn_crouch: Button
-var _btn_jump: Button
-var _btn_flashlight: Button
-var _btn_axe: Button
-var _btn_interact: Button
-var _btn_camera: Button
-var _btn_mood: Button
-var _hud_buttons: Array[Control] = []
+# Custom multi-touch button registry: id -> Dictionary
+var _touch_buttons: Dictionary = {}
+var _touch_button_order: Array[Dictionary] = []
+var _finger_to_button: Dictionary = {}  # int touch_index -> String btn_id
 
 var _look_touch_index: int = -1
 var _last_look_pos := Vector2.ZERO
@@ -123,9 +120,12 @@ func bind_player(player: PlayerController, airliner_xz: Vector2, camp_xz: Vector
 
 
 func set_mood_label(label_text: String, highlighted: bool) -> void:
-	if _btn_mood != null:
-		_btn_mood.text = label_text
-		_btn_mood.add_theme_stylebox_override("normal", _style_active if highlighted else _style_normal)
+	if _touch_buttons.has("mood"):
+		var entry: Dictionary = _touch_buttons["mood"] as Dictionary
+		var lbl: Label = entry["label"] as Label
+		lbl.text = label_text
+		entry["base_style"] = _style_active if highlighted else _style_normal
+		_refresh_button_visual("mood")
 
 
 func show_toast(msg: String) -> void:
@@ -155,31 +155,107 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var ev: InputEventScreenTouch = event as InputEventScreenTouch
 		if ev.pressed:
-			if ev.index == _joystick.get_active_touch_index():
+			# 1) Independent per-finger button hit test (works even while joystick index 0 is held!)
+			var hit_btn: Dictionary = _find_touch_button_at(ev.position)
+			if not hit_btn.is_empty():
+				var btn_id: String = str(hit_btn["id"])
+				_finger_to_button[ev.index] = btn_id
+				hit_btn["pressed_count"] = int(hit_btn["pressed_count"]) + 1
+				_refresh_button_visual(btn_id)
+				_trigger_button_action(btn_id)
 				return
-			if _joystick.is_point_in_capture_zone(ev.position):
+			# 2) Virtual joystick claim
+			if _joystick != null and _joystick.try_claim_touch(ev.index, ev.position):
 				return
-			if _is_point_over_button(ev.position):
-				return
+			# 3) Camera look drag claim
 			if _look_touch_index == -1:
 				_look_touch_index = ev.index
 				_last_look_pos = ev.position
 		else:
+			if _finger_to_button.has(ev.index):
+				var rel_id: String = str(_finger_to_button[ev.index])
+				_finger_to_button.erase(ev.index)
+				if _touch_buttons.has(rel_id):
+					var rel_entry: Dictionary = _touch_buttons[rel_id] as Dictionary
+					rel_entry["pressed_count"] = maxi(0, int(rel_entry["pressed_count"]) - 1)
+					_refresh_button_visual(rel_id)
+				return
+			if _joystick != null and _joystick.handle_touch_release(ev.index):
+				return
 			if ev.index == _look_touch_index:
 				_look_touch_index = -1
 	elif event is InputEventScreenDrag:
 		var drag: InputEventScreenDrag = event as InputEventScreenDrag
+		if _finger_to_button.has(drag.index):
+			return
+		if _joystick != null and _joystick.handle_drag(drag.index, drag.position):
+			return
 		if drag.index == _look_touch_index:
 			var delta_px: Vector2 = drag.position - _last_look_pos
 			_last_look_pos = drag.position
 			_player.add_mobile_look(delta_px)
+	elif event is InputEventMouseButton:
+		# Desktop-only fallback so clicking HUD works on PC without EVER double-firing on Android
+		if not (OS.has_feature("mobile") or OS.has_feature("android")):
+			var mb: InputEventMouseButton = event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				var hit_mb: Dictionary = _find_touch_button_at(mb.position)
+				if not hit_mb.is_empty():
+					_trigger_button_action(str(hit_mb["id"]))
+					var vp: Viewport = get_viewport()
+					if vp != null:
+						vp.set_input_as_handled()
 
 
-func _is_point_over_button(screen_pos: Vector2) -> bool:
-	for ctrl in _hud_buttons:
-		if ctrl.visible and ctrl.get_global_rect().has_point(screen_pos):
-			return true
-	return false
+func _find_touch_button_at(screen_pos: Vector2) -> Dictionary:
+	for entry in _touch_button_order:
+		if bool(entry["disabled"]):
+			continue
+		var panel: PanelContainer = entry["panel"] as PanelContainer
+		if panel == null or not panel.visible:
+			continue
+		if panel.get_global_rect().grow(5.0).has_point(screen_pos):
+			return entry
+	return {}
+
+
+func _trigger_button_action(btn_id: String) -> void:
+	if btn_id == "jump":
+		if _player != null:
+			_player.request_jump()
+	elif btn_id == "crouch":
+		if _player != null:
+			_player.toggle_crouch()
+			_update_toggle_styles()
+	elif btn_id == "sprint":
+		if _player != null:
+			_player.set_sprint_toggled(not _player.is_sprint_toggled())
+			_update_toggle_styles()
+	elif btn_id == "axe":
+		if _player != null:
+			_player.trigger_axe_swing()
+	elif btn_id == "flashlight":
+		if _player != null:
+			_player.toggle_flashlight()
+	elif btn_id == "interact":
+		if _player != null:
+			_player.trigger_interact()
+	elif btn_id == "camera":
+		GameConfig.toggle_camera_mode()
+	elif btn_id == "mood":
+		lighting_mood_cycle_requested.emit()
+
+
+func _refresh_button_visual(btn_id: String) -> void:
+	if not _touch_buttons.has(btn_id):
+		return
+	var entry: Dictionary = _touch_buttons[btn_id] as Dictionary
+	var panel: PanelContainer = entry["panel"] as PanelContainer
+	var lbl: Label = entry["label"] as Label
+	var is_pressed: bool = int(entry["pressed_count"]) > 0
+	var base_style: StyleBoxFlat = entry["base_style"] as StyleBoxFlat
+	panel.add_theme_stylebox_override("panel", _style_active if is_pressed else base_style)
+	lbl.add_theme_color_override("font_color", entry["font_color"] as Color)
 
 
 func _init_styles() -> void:
@@ -190,8 +266,8 @@ func _init_styles() -> void:
 	_style_normal.set_corner_radius_all(10)
 
 	_style_active = StyleBoxFlat.new()
-	_style_active.bg_color = Color(0.20, 0.38, 0.22, 0.90)
-	_style_active.border_color = Color(0.72, 0.94, 0.64, 0.96)
+	_style_active.bg_color = Color(0.20, 0.38, 0.22, 0.92)
+	_style_active.border_color = Color(0.72, 0.94, 0.64, 0.98)
 	_style_active.set_border_width_all(2)
 	_style_active.set_corner_radius_all(10)
 
@@ -202,31 +278,48 @@ func _init_styles() -> void:
 	_style_dimmed.set_corner_radius_all(10)
 
 	_style_flash_on = StyleBoxFlat.new()
-	_style_flash_on.bg_color = Color(0.38, 0.32, 0.12, 0.90)
-	_style_flash_on.border_color = Color(0.95, 0.82, 0.38, 0.96)
+	_style_flash_on.bg_color = Color(0.38, 0.32, 0.12, 0.92)
+	_style_flash_on.border_color = Color(0.95, 0.82, 0.38, 0.98)
 	_style_flash_on.set_border_width_all(2)
 	_style_flash_on.set_corner_radius_all(10)
 
 
-func _make_button(label_text: String, font_size: int = 14) -> Button:
-	var btn := Button.new()
-	btn.text = label_text
-	btn.focus_mode = Control.FOCUS_NONE
-	btn.add_theme_font_size_override("font_size", font_size)
-	btn.add_theme_color_override("font_color", Color(0.92, 0.96, 0.90))
-	btn.add_theme_stylebox_override("normal", _style_normal)
-	btn.add_theme_stylebox_override("hover", _style_normal)
-	btn.add_theme_stylebox_override("pressed", _style_active)
-	btn.mouse_filter = Control.MOUSE_FILTER_STOP
-	_safe_root.add_child(btn)
-	_hud_buttons.append(btn)
-	return btn
+func _make_touch_button(btn_id: String, label_text: String, font_size: int = 14) -> Dictionary:
+	var panel := PanelContainer.new()
+	panel.name = "TouchBtn_%s" % btn_id
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _style_normal)
+	_safe_root.add_child(panel)
+
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", Color(0.92, 0.96, 0.90))
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.add_child(lbl)
+
+	var entry: Dictionary = {
+		"id": btn_id,
+		"panel": panel,
+		"label": lbl,
+		"disabled": false,
+		"pressed_count": 0,
+		"base_style": _style_normal,
+		"font_color": Color(0.92, 0.96, 0.90),
+	}
+	_touch_buttons[btn_id] = entry
+	_touch_button_order.append(entry)
+	return entry
 
 
 func _build_telemetry_panel() -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(18, 16)
-	panel.custom_minimum_size = Vector2(352, 0)
+	panel.custom_minimum_size = Vector2(368, 0)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(panel)
 
@@ -364,119 +457,46 @@ func _build_joystick() -> void:
 	_safe_root.add_child(_joystick)
 
 
+func _anchor_rect(panel: PanelContainer, ax: float, ay: float, l: float, t: float, r: float, b: float) -> void:
+	panel.anchor_left = ax
+	panel.anchor_right = ax
+	panel.anchor_top = ay
+	panel.anchor_bottom = ay
+	panel.offset_left = l
+	panel.offset_top = t
+	panel.offset_right = r
+	panel.offset_bottom = b
+
+
 func _build_action_buttons() -> void:
-	# Bottom row: Koş | Eğil | Zıpla
-	_btn_jump = _make_button("Zıpla", 14)
-	_btn_jump.anchor_left = 1.0
-	_btn_jump.anchor_right = 1.0
-	_btn_jump.anchor_top = 1.0
-	_btn_jump.anchor_bottom = 1.0
-	_btn_jump.offset_left = -96
-	_btn_jump.offset_right = -20
-	_btn_jump.offset_top = -84
-	_btn_jump.offset_bottom = -22
-	_btn_jump.pressed.connect(func() -> void:
-		if _player != null:
-			_player.request_jump()
-	)
+	# Bottom row: Koş (toggle) | Eğil | Zıpla
+	var b_jump: Dictionary = _make_touch_button("jump", "Zıpla", 14)
+	_anchor_rect(b_jump["panel"] as PanelContainer, 1.0, 1.0, -96, -84, -20, -22)
 
-	_btn_crouch = _make_button("Eğil", 14)
-	_btn_crouch.anchor_left = 1.0
-	_btn_crouch.anchor_right = 1.0
-	_btn_crouch.anchor_top = 1.0
-	_btn_crouch.anchor_bottom = 1.0
-	_btn_crouch.offset_left = -184
-	_btn_crouch.offset_right = -108
-	_btn_crouch.offset_top = -84
-	_btn_crouch.offset_bottom = -22
-	_btn_crouch.pressed.connect(func() -> void:
-		if _player != null:
-			_player.toggle_crouch()
-			_update_toggle_styles()
-	)
+	var b_crouch: Dictionary = _make_touch_button("crouch", "Eğil", 14)
+	_anchor_rect(b_crouch["panel"] as PanelContainer, 1.0, 1.0, -184, -84, -108, -22)
 
-	_btn_sprint = _make_button("Koş", 14)
-	_btn_sprint.anchor_left = 1.0
-	_btn_sprint.anchor_right = 1.0
-	_btn_sprint.anchor_top = 1.0
-	_btn_sprint.anchor_bottom = 1.0
-	_btn_sprint.offset_left = -272
-	_btn_sprint.offset_right = -196
-	_btn_sprint.offset_top = -84
-	_btn_sprint.offset_bottom = -22
-	_btn_sprint.pressed.connect(func() -> void:
-		if _player != null:
-			_player.set_sprint_toggled(not _player.is_sprint_toggled())
-			_update_toggle_styles()
-	)
+	var b_sprint: Dictionary = _make_touch_button("sprint", "Koş", 13)
+	_anchor_rect(b_sprint["panel"] as PanelContainer, 1.0, 1.0, -276, -84, -196, -22)
 
 	# Mid row: Fener | Balta (Balta always swings!)
-	_btn_axe = _make_button("Balta", 14)
-	_btn_axe.anchor_left = 1.0
-	_btn_axe.anchor_right = 1.0
-	_btn_axe.anchor_top = 1.0
-	_btn_axe.anchor_bottom = 1.0
-	_btn_axe.offset_left = -104
-	_btn_axe.offset_right = -20
-	_btn_axe.offset_top = -154
-	_btn_axe.offset_bottom = -96
-	_btn_axe.pressed.connect(func() -> void:
-		if _player != null:
-			_player.trigger_axe_swing()
-	)
+	var b_axe: Dictionary = _make_touch_button("axe", "Balta", 14)
+	_anchor_rect(b_axe["panel"] as PanelContainer, 1.0, 1.0, -104, -154, -20, -96)
 
-	_btn_flashlight = _make_button("Fener", 13)
-	_btn_flashlight.anchor_left = 1.0
-	_btn_flashlight.anchor_right = 1.0
-	_btn_flashlight.anchor_top = 1.0
-	_btn_flashlight.anchor_bottom = 1.0
-	_btn_flashlight.offset_left = -198
-	_btn_flashlight.offset_right = -114
-	_btn_flashlight.offset_top = -154
-	_btn_flashlight.offset_bottom = -96
-	_btn_flashlight.pressed.connect(func() -> void:
-		if _player != null:
-			_player.toggle_flashlight()
-	)
+	var b_flash: Dictionary = _make_touch_button("flashlight", "Fener", 13)
+	_anchor_rect(b_flash["panel"] as PanelContainer, 1.0, 1.0, -202, -154, -114, -96)
 
 	# Dedicated Etkileşim button above Balta (never overrides Balta!)
-	_btn_interact = _make_button("Etkileşim", 13)
-	_btn_interact.anchor_left = 1.0
-	_btn_interact.anchor_right = 1.0
-	_btn_interact.anchor_top = 1.0
-	_btn_interact.anchor_bottom = 1.0
-	_btn_interact.offset_left = -132
-	_btn_interact.offset_right = -20
-	_btn_interact.offset_top = -220
-	_btn_interact.offset_bottom = -166
-	_btn_interact.pressed.connect(func() -> void:
-		if _player != null:
-			_player.trigger_interact()
-	)
+	var b_interact: Dictionary = _make_touch_button("interact", "Etkileşim", 13)
+	_anchor_rect(b_interact["panel"] as PanelContainer, 1.0, 1.0, -132, -220, -20, -166)
 
 
 func _build_utility_buttons() -> void:
-	_btn_camera = _make_button("Kamera: FPS", 13)
-	_btn_camera.anchor_left = 1.0
-	_btn_camera.anchor_right = 1.0
-	_btn_camera.anchor_top = 0.0
-	_btn_camera.anchor_bottom = 0.0
-	_btn_camera.offset_left = -130
-	_btn_camera.offset_right = -18
-	_btn_camera.offset_top = 16
-	_btn_camera.offset_bottom = 62
-	_btn_camera.pressed.connect(func() -> void: GameConfig.toggle_camera_mode())
+	var b_cam: Dictionary = _make_touch_button("camera", "Kamera: FPS", 13)
+	_anchor_rect(b_cam["panel"] as PanelContainer, 1.0, 0.0, -130, 16, -18, 62)
 
-	_btn_mood = _make_button("Gündüz", 13)
-	_btn_mood.anchor_left = 1.0
-	_btn_mood.anchor_right = 1.0
-	_btn_mood.anchor_top = 0.0
-	_btn_mood.anchor_bottom = 0.0
-	_btn_mood.offset_left = -268
-	_btn_mood.offset_right = -140
-	_btn_mood.offset_top = 16
-	_btn_mood.offset_bottom = 62
-	_btn_mood.pressed.connect(func() -> void: lighting_mood_cycle_requested.emit())
+	var b_mood: Dictionary = _make_touch_button("mood", "Gündüz", 13)
+	_anchor_rect(b_mood["panel"] as PanelContainer, 1.0, 0.0, -268, 16, -140, 62)
 
 
 func _build_minimap() -> void:
@@ -511,9 +531,12 @@ func _on_stamina_changed(current: float, max_val: float, exhausted: bool) -> voi
 
 
 func _on_flashlight_changed(enabled: bool) -> void:
-	if _btn_flashlight != null:
-		_btn_flashlight.add_theme_stylebox_override("normal", _style_flash_on if enabled else _style_normal)
-		_btn_flashlight.text = "Fener: ON" if enabled else "Fener"
+	if _touch_buttons.has("flashlight"):
+		var entry: Dictionary = _touch_buttons["flashlight"] as Dictionary
+		var lbl: Label = entry["label"] as Label
+		lbl.text = "Fener: ON" if enabled else "Fener"
+		entry["base_style"] = _style_flash_on if enabled else _style_normal
+		_refresh_button_visual("flashlight")
 
 
 func _on_stance_changed(stance_label: String) -> void:
@@ -530,18 +553,21 @@ func _on_interact_prompt_changed(prompt_text: String) -> void:
 		else:
 			_prompt_panel.visible = false
 
-	if _btn_interact != null:
-		_btn_interact.disabled = not _has_interact_target
-		_btn_interact.add_theme_stylebox_override("normal", _style_active if _has_interact_target else _style_dimmed)
-		_btn_interact.add_theme_color_override(
-			"font_color",
-			Color(0.95, 1.0, 0.92) if _has_interact_target else Color(0.58, 0.64, 0.60)
-		)
+	if _touch_buttons.has("interact"):
+		var entry: Dictionary = _touch_buttons["interact"] as Dictionary
+		entry["disabled"] = not _has_interact_target
+		entry["base_style"] = _style_active if _has_interact_target else _style_dimmed
+		entry["font_color"] = Color(0.95, 1.0, 0.92) if _has_interact_target else Color(0.58, 0.64, 0.60)
+		if not _has_interact_target:
+			entry["pressed_count"] = 0
+		_refresh_button_visual("interact")
 
 
 func _on_camera_mode_changed(mode: int) -> void:
-	if _btn_camera != null:
-		_btn_camera.text = "Kamera: %s" % GameConfig.get_camera_mode_label()
+	if _touch_buttons.has("camera"):
+		var entry: Dictionary = _touch_buttons["camera"] as Dictionary
+		var lbl: Label = entry["label"] as Label
+		lbl.text = "Kamera: %s" % GameConfig.get_camera_mode_label()
 	if _crosshair_dot != null:
 		_crosshair_dot.visible = (mode == GameConfig.CameraMode.FPS)
 
@@ -549,10 +575,17 @@ func _on_camera_mode_changed(mode: int) -> void:
 func _update_toggle_styles() -> void:
 	if _player == null:
 		return
-	if _btn_sprint != null:
-		_btn_sprint.add_theme_stylebox_override("normal", _style_active if _player.is_sprint_toggled() else _style_normal)
-	if _btn_crouch != null:
-		_btn_crouch.add_theme_stylebox_override("normal", _style_active if _player.is_crouching() else _style_normal)
+	if _touch_buttons.has("sprint"):
+		var s_entry: Dictionary = _touch_buttons["sprint"] as Dictionary
+		var s_lbl: Label = s_entry["label"] as Label
+		var s_on: bool = _player.is_sprint_toggled()
+		s_lbl.text = "Koş: ON" if s_on else "Koş"
+		s_entry["base_style"] = _style_active if s_on else _style_normal
+		_refresh_button_visual("sprint")
+	if _touch_buttons.has("crouch"):
+		var c_entry: Dictionary = _touch_buttons["crouch"] as Dictionary
+		c_entry["base_style"] = _style_active if _player.is_crouching() else _style_normal
+		_refresh_button_visual("crouch")
 
 
 func _refresh_telemetry() -> void:
@@ -568,7 +601,7 @@ func _refresh_telemetry() -> void:
 	var prims: float = float(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)) / 1000.0
 	var vp: Viewport = get_viewport()
 	var scale_pct: int = int(round(vp.scaling_3d_scale * 100.0)) if vp != null else 100
-	var manifest_txt: String = "%d/%d pkt (%d dosya, %d ph)" % [
+	var manifest_txt: String = "%d/%d aktif (%d dosya | %d ph)" % [
 		AssetRegistry.ready_count,
 		AssetRegistry.total_count,
 		AssetRegistry.integrated_file_count,
