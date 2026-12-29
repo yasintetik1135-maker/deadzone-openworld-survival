@@ -28,20 +28,6 @@ float value_noise(vec2 p) {
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-float fbm2(vec2 p) {
-	float v = 0.0;
-	v += 0.65 * value_noise(p);
-	v += 0.35 * value_noise(p * 2.13 + vec2(7.1, 3.4));
-	return v;
-}
-
-vec3 sample_triplanar(sampler2D tex, vec3 pos, vec3 blend) {
-	vec3 x = texture(tex, pos.yz).rgb;
-	vec3 y = texture(tex, pos.xz).rgb;
-	vec3 z = texture(tex, pos.xy).rgb;
-	return x * blend.x + y * blend.y + z * blend.z;
-}
-
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -49,34 +35,22 @@ void vertex() {
 
 void fragment() {
 	vec2 wp = v_world_pos.xz;
-	vec3 wn = abs(v_world_normal);
-	vec3 blend = pow(wn, vec3(4.0));
-	blend /= max(blend.x + blend.y + blend.z, 0.0001);
 
-	// Macro + mid + subtle micro variation
-	float macro = fbm2(wp * 0.032);
-	float mid = fbm2(wp * 0.18 + vec2(11.4, -5.2));
-	float micro = value_noise(wp * 1.45);
+	// Lightweight macro/mid variation (2 value-noise evals total)
+	float macro = value_noise(wp * 0.036);
+	float mid = value_noise(wp * 0.19 + vec2(11.4, -5.2));
 
-	// Dual-scale rotated triplanar detail sampling (eliminates flat play-doh look AND UV tiling!)
-	float s = sin(0.646); // ~37 deg rotation
-	float c = cos(0.646);
-	vec3 pos_a = v_world_pos * 0.24;
-	vec3 pos_b = vec3(
-		v_world_pos.x * c - v_world_pos.z * s,
-		v_world_pos.y,
-		v_world_pos.x * s + v_world_pos.z * c
-	) * 0.068;
+	// Fast 3-fetch dual-scale rotated planar XZ sampling (replaces 12-tap triplanar)
+	float s = 0.601995; // sin(0.646)
+	float c = 0.798499; // cos(0.646)
+	vec2 uv_a = wp * 0.24;
+	vec2 uv_b = vec2(wp.x * c - wp.y * s, wp.x * s + wp.y * c) * 0.068;
 
-	vec3 det_a = sample_triplanar(u_ground_albedo, pos_a, blend);
-	vec3 det_b = sample_triplanar(u_ground_albedo, pos_b, blend);
+	vec3 det_a = texture(u_ground_albedo, uv_a).rgb;
+	vec3 det_b = texture(u_ground_albedo, uv_b).rgb;
 	vec3 detail_col = mix(det_a, det_b, 0.42);
-	// Soften photographic contrast into painterly stylized brushwork
 	vec3 detail_tint = mix(vec3(0.56), detail_col, 0.48) * 1.65;
-
-	vec3 norm_a = sample_triplanar(u_ground_normal, pos_a, blend);
-	vec3 norm_b = sample_triplanar(u_ground_normal, pos_b, blend);
-	vec3 blended_norm = mix(norm_a, norm_b, 0.35);
+	vec3 blended_norm = texture(u_ground_normal, wp * 0.22).rgb;
 
 	// Stylized Atmospheric Survival biome palette
 	vec3 grass_dark = vec3(0.14, 0.21, 0.11);
@@ -87,8 +61,8 @@ void fragment() {
 	vec3 scorch_earth = vec3(0.10, 0.085, 0.075);
 
 	vec3 base_col = mix(grass_dark, grass_moss, smoothstep(0.26, 0.74, macro * 0.7 + mid * 0.3));
-	float pine_patch = smoothstep(0.48, 0.80, fbm2(wp * 0.062 + vec2(-18.2, 9.7)));
-	base_col = mix(base_col, pine_floor, pine_patch * 0.44);
+	float pine_patch = smoothstep(0.48, 0.80, macro * 0.55 + (1.0 - mid) * 0.45);
+	base_col = mix(base_col, pine_floor, pine_patch * 0.42);
 
 	float d_camp = length(wp - u_camp_pos);
 	float camp_mask = 1.0 - smoothstep(3.2, 10.5, d_camp + (mid - 0.5) * 3.0);
@@ -106,14 +80,14 @@ void fragment() {
 	float rock_mask = smoothstep(0.11, 0.28, slope);
 	base_col = mix(base_col, rock_slate, rock_mask * 0.78);
 
-	// Blend painterly triplanar grass/soil grain softly into biome base
+	// Blend painterly ground grain + reuse det_a.g for subtle micro/roughness variation
 	base_col *= detail_tint;
-	base_col *= mix(0.92, 1.08, micro);
+	base_col *= mix(0.93, 1.07, det_a.g);
 
 	ALBEDO = clamp(base_col, vec3(0.02), vec3(0.88));
 	NORMAL_MAP = blended_norm;
-	NORMAL_MAP_DEPTH = 0.55;
-	ROUGHNESS = mix(0.84, 0.97, micro);
+	NORMAL_MAP_DEPTH = 0.50;
+	ROUGHNESS = mix(0.84, 0.97, det_a.g);
 	METALLIC = 0.0;
 	SPECULAR = 0.14;
 }

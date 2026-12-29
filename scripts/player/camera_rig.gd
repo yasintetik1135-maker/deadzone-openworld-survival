@@ -43,9 +43,9 @@ var _swing_timer: float = 0.0
 var _swing_duration: float = 0.38
 var _flashlight_on: bool = false
 
-var _axe_rest_pos := Vector3(0.35, -0.35, -0.60)
+var _axe_rest_pos := Vector3(0.35, -0.21, -0.58)
 var _axe_rest_rot := Vector3(deg_to_rad(-10.0), deg_to_rad(-12.0), deg_to_rad(8.0))
-var _flash_rest_pos := Vector3(-0.34, -0.32, -0.56)
+var _flash_rest_pos := Vector3(-0.35, -0.24, -0.56)
 var _flash_rest_rot := Vector3(deg_to_rad(-4.0), deg_to_rad(10.0), deg_to_rad(-3.0))
 
 
@@ -153,6 +153,8 @@ func _build_viewmodel_layer() -> void:
 	_vm_viewport.msaa_3d = Viewport.MSAA_DISABLED
 	_vm_viewport.positional_shadow_atlas_size = 0
 	_vm_viewport.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	if OS.has_feature("mobile") or OS.has_feature("android"):
+		_vm_viewport.scaling_3d_scale = 0.85
 	_vm_container.add_child(_vm_viewport)
 
 	_vm_env = Environment.new()
@@ -188,7 +190,7 @@ func _build_axe_viewmodel() -> void:
 	var axe_scene: Node3D = GlbMeshUtils.load_scene(AXE_GLB_PATH)
 	if axe_scene != null:
 		GlbMeshUtils.normalize_height(axe_scene, 0.60, false)
-		axe_scene.position = Vector3(0.0, -0.02, 0.0)
+		axe_scene.position = Vector3(0.0, -0.05, 0.0)
 		axe_scene.rotation_degrees = Vector3(-6.0, -48.0, 5.0)
 		_style_axe_materials(axe_scene)
 		GlbMeshUtils.set_render_layers_recursive(
@@ -228,23 +230,23 @@ func _attach_sculpted_gloved_hand(parent_node: Node3D, is_right: bool) -> void:
 	var sign_x: float = 1.0 if is_right else -1.0
 
 	var sleeve_mat := StandardMaterial3D.new()
-	sleeve_mat.albedo_color = Color(0.16, 0.21, 0.15)
+	sleeve_mat.albedo_color = Color(0.20, 0.27, 0.18)
 	sleeve_mat.roughness = 0.92
 	sleeve_mat.metallic_specular = 0.10
 
 	var cuff_mat := StandardMaterial3D.new()
-	cuff_mat.albedo_color = Color(0.10, 0.11, 0.12)
+	cuff_mat.albedo_color = Color(0.14, 0.16, 0.17)
 	cuff_mat.roughness = 0.88
 	cuff_mat.metallic_specular = 0.14
 
 	var glove_mat := StandardMaterial3D.new()
-	glove_mat.albedo_color = Color(0.13, 0.14, 0.15)
+	glove_mat.albedo_color = Color(0.22, 0.24, 0.25)
 	glove_mat.roughness = 0.82
 	glove_mat.metallic_specular = 0.20
 
 	var hand_root := Node3D.new()
 	hand_root.name = "RightGlovedHand" if is_right else "LeftGlovedHand"
-	hand_root.position = Vector3(0.0, -0.045, 0.025) if is_right else Vector3(0.0, -0.032, 0.055)
+	hand_root.position = Vector3(0.0, 0.015, 0.012) if is_right else Vector3(0.0, -0.018, 0.045)
 	parent_node.add_child(hand_root)
 
 	# Contoured palm wrapping handle
@@ -399,8 +401,15 @@ func set_camera_mode(mode: int) -> void:
 		_main_camera.position = Vector3.ZERO
 		_main_camera.rotation = Vector3.ZERO
 		_main_camera.fov = 72.0
+		if _flashlight != null:
+			_flashlight.position = Vector3(-0.20, -0.14, -0.18)
+			_flashlight.rotation = Vector3.ZERO
+		if _flashlight_spill != null:
+			_flashlight_spill.position = Vector3(-0.18, -0.14, -0.55)
 		if _vm_container != null:
 			_vm_container.visible = true
+		if _vm_viewport != null:
+			_vm_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		if _vm_root != null:
 			_vm_root.visible = true
 	else:
@@ -411,8 +420,24 @@ func set_camera_mode(mode: int) -> void:
 		_main_camera.fov = 66.0
 		if _vm_container != null:
 			_vm_container.visible = false
+		if _vm_viewport != null:
+			_vm_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		if _vm_root != null:
 			_vm_root.visible = false
+
+
+func get_pitch_rad() -> float:
+	return _pitch_rad
+
+
+func sync_tps_flashlight_origin(world_pos: Vector3) -> void:
+	if _current_mode != GameConfig.CameraMode.TPS or _head_pivot == null:
+		return
+	if _flashlight != null:
+		_flashlight.global_position = world_pos
+		_flashlight.global_basis = _head_pivot.global_transform.basis
+	if _flashlight_spill != null:
+		_flashlight_spill.global_position = world_pos + (-_head_pivot.global_transform.basis.z) * 0.45
 
 
 func set_flashlight(enabled: bool) -> void:

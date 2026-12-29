@@ -39,10 +39,37 @@ var _ceiling_ray: RayCast3D
 var _camera_rig: CameraRig
 var _tps_visual: Node3D
 var _tps_anim: AnimationPlayer
+var _tps_skel: Skeleton3D
 var _tps_night_fill: OmniLight3D
+var _tps_torch_holder: Node3D
+var _tps_torch_tip: Marker3D
+var _tps_torch_lens_mat: StandardMaterial3D
 var _anim_map: Dictionary = {}
 var _current_anim: String = ""
 var _action_anim_timer: float = 0.0
+
+var _b_root: int = -1
+var _b_body: int = -1
+var _b_torso: int = -1
+var _b_head: int = -1
+var _b_uleg_l: int = -1
+var _b_lleg_l: int = -1
+var _b_foot_l: int = -1
+var _b_uleg_r: int = -1
+var _b_lleg_r: int = -1
+var _b_foot_r: int = -1
+var _b_uarm_l: int = -1
+var _b_larm_l: int = -1
+var _b_uarm_r: int = -1
+var _b_larm_r: int = -1
+var _proc_bones: PackedInt32Array = PackedInt32Array()
+var _saved_pos: Dictionary = {}
+var _saved_rot: Dictionary = {}
+var _has_saved_pose: bool = false
+
+var _crouch_weight: float = 0.0
+var _air_weight: float = 0.0
+var _flash_arm_weight: float = 0.0
 
 var _mobile_move := Vector2.ZERO
 var _sprint_toggled: bool = false
@@ -124,8 +151,14 @@ func _setup_tps_visual() -> void:
 	_tps_night_fill.visible = false
 	_tps_visual.add_child(_tps_night_fill)
 
+	_tps_skel = GlbMeshUtils.find_skeleton(char_model)
+	if _tps_skel != null:
+		_cache_skeleton_bones()
+		_setup_tps_handheld_torch()
+
 	_tps_anim = GlbMeshUtils.find_animation_player(char_model)
 	if _tps_anim != null:
+		_tps_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		var available: PackedStringArray = _tps_anim.get_animation_list()
 		_anim_map["idle"] = _find_best_anim(available, ["CharacterArmature|Idle_Neutral", "CharacterArmature|Idle", "Idle"])
 		_anim_map["walk"] = _find_best_anim(available, ["CharacterArmature|Walk", "Walk"])
@@ -136,6 +169,101 @@ func _setup_tps_visual() -> void:
 		_set_anim_loop(_anim_map.get("walk", ""))
 		_set_anim_loop(_anim_map.get("sprint", ""))
 		_play_anim("idle")
+		_tps_anim.advance(0.0)
+
+
+func _cache_skeleton_bones() -> void:
+	_b_root = _tps_skel.find_bone("Root")
+	_b_body = _tps_skel.find_bone("Body")
+	_b_torso = _tps_skel.find_bone("Torso")
+	_b_head = _tps_skel.find_bone("Head")
+	_b_uleg_l = _tps_skel.find_bone("UpperLeg.L")
+	_b_lleg_l = _tps_skel.find_bone("LowerLeg.L")
+	_b_foot_l = _tps_skel.find_bone("Foot.L")
+	_b_uleg_r = _tps_skel.find_bone("UpperLeg.R")
+	_b_lleg_r = _tps_skel.find_bone("LowerLeg.R")
+	_b_foot_r = _tps_skel.find_bone("Foot.R")
+	_b_uarm_l = _tps_skel.find_bone("UpperArm.L")
+	_b_larm_l = _tps_skel.find_bone("LowerArm.L")
+	_b_uarm_r = _tps_skel.find_bone("UpperArm.R")
+	_b_larm_r = _tps_skel.find_bone("LowerArm.R")
+
+	var all_idx: Array[int] = [
+		_b_body, _b_torso, _b_head,
+		_b_uleg_l, _b_lleg_l, _b_foot_l,
+		_b_uleg_r, _b_lleg_r, _b_foot_r,
+		_b_uarm_l, _b_larm_l, _b_uarm_r, _b_larm_r,
+	]
+	_proc_bones = PackedInt32Array()
+	for idx in all_idx:
+		if idx >= 0:
+			_proc_bones.append(idx)
+
+
+func _setup_tps_handheld_torch() -> void:
+	var wrist_idx: int = _tps_skel.find_bone("Wrist.L")
+	if wrist_idx < 0:
+		return
+
+	var bone_att := BoneAttachment3D.new()
+	bone_att.name = "LeftHandTorchAttach"
+	bone_att.bone_name = "Wrist.L"
+	_tps_skel.add_child(bone_att)
+
+	var skel_inv_scale: float = 1.0 / maxf(0.01, absf(_tps_skel.scale.x))
+	_tps_torch_holder = Node3D.new()
+	_tps_torch_holder.name = "TpsTorchHolder"
+	_tps_torch_holder.scale = Vector3.ONE * skel_inv_scale
+	_tps_torch_holder.position = Vector3(0.0, 0.085 * skel_inv_scale, -0.028 * skel_inv_scale)
+	_tps_torch_holder.visible = false
+	bone_att.add_child(_tps_torch_holder)
+
+	var torch_model: Node3D = GlbMeshUtils.load_scene(CameraRig.TORCH_GLB_PATH)
+	if torch_model != null:
+		GlbMeshUtils.normalize_max_extent(torch_model, 0.25, false)
+		_style_tps_torch_materials(torch_model)
+		GlbMeshUtils.set_render_layers_recursive(
+			torch_model,
+			1,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		)
+		_tps_torch_holder.add_child(torch_model)
+
+	_tps_torch_tip = Marker3D.new()
+	_tps_torch_tip.name = "TorchTip"
+	_tps_torch_tip.position = Vector3(0.0, 0.14, 0.0)
+	_tps_torch_holder.add_child(_tps_torch_tip)
+
+
+func _style_tps_torch_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null:
+			for s_idx in range(mi.mesh.get_surface_count()):
+				var src: Material = mi.mesh.surface_get_material(s_idx)
+				if src is BaseMaterial3D:
+					var mat: BaseMaterial3D = src.duplicate() as BaseMaterial3D
+					var nlow: String = mat.resource_name.to_lower()
+					if "blue" in nlow or "glass" in nlow or "lens" in nlow:
+						mat.albedo_color = Color(1.0, 0.95, 0.78)
+						mat.roughness = 0.20
+						mat.emission_enabled = true
+						mat.emission = Color(1.0, 0.93, 0.72)
+						mat.emission_energy_multiplier = 2.6
+						_tps_torch_lens_mat = mat as StandardMaterial3D
+					elif "yellow" in nlow:
+						mat.albedo_color = Color(0.46, 0.37, 0.13)
+						mat.roughness = 0.86
+						mat.metallic = 0.08
+						mat.metallic_specular = 0.16
+					else:
+						mat.albedo_color = Color(0.11, 0.12, 0.13)
+						mat.roughness = 0.86
+						mat.metallic = 0.14
+						mat.metallic_specular = 0.18
+					mi.set_surface_override_material(s_idx, mat)
+	for child in node.get_children():
+		_style_tps_torch_materials(child)
 
 
 func _setup_camera_rig() -> void:
@@ -232,11 +360,7 @@ func _physics_process(delta: float) -> void:
 	if _camera_rig != null:
 		_camera_rig.update_procedural_motion(delta, speed_ratio, is_on_floor(), _is_crouching)
 
-	# Smooth clean upright crouch scaling (no distorted Roll or broken bone stretch)
-	if _tps_visual != null:
-		var target_sy: float = 0.80 if _is_crouching else 1.0
-		_tps_visual.scale.y = lerpf(_tps_visual.scale.y, target_sy, clampf(delta * 12.0, 0.0, 1.0))
-
+	# Procedural Skeleton3D crouch/jump/flashlight poses run in _process() after AnimationPlayer
 	if _action_anim_timer > 0.0:
 		_action_anim_timer = maxf(0.0, _action_anim_timer - delta)
 
@@ -247,6 +371,117 @@ func _physics_process(delta: float) -> void:
 	if _prompt_timer >= 0.12:
 		_prompt_timer = 0.0
 		_refresh_interact_prompt()
+
+
+func _process(delta: float) -> void:
+	if _tps_visual == null or not _tps_visual.visible or _tps_skel == null or _tps_anim == null:
+		return
+
+	var target_crouch: float = 1.0 if (_is_crouching and is_on_floor()) else 0.0
+	var target_air: float = 1.0 if not is_on_floor() else 0.0
+	var target_flash: float = 1.0 if _flashlight_on else 0.0
+	_crouch_weight = lerpf(_crouch_weight, target_crouch, clampf(delta * 12.0, 0.0, 1.0))
+	_air_weight = lerpf(_air_weight, target_air, clampf(delta * 14.0, 0.0, 1.0))
+	_flash_arm_weight = lerpf(_flash_arm_weight, target_flash, clampf(delta * 11.0, 0.0, 1.0))
+
+	# Step A: Restore pre-offset animated poses so unkeyed bones never drift across frames
+	if _has_saved_pose:
+		for b_idx in _proc_bones:
+			if _saved_pos.has(b_idx):
+				_tps_skel.set_bone_pose_position(b_idx, _saved_pos[b_idx] as Vector3)
+			if _saved_rot.has(b_idx):
+				_tps_skel.set_bone_pose_rotation(b_idx, _saved_rot[b_idx] as Quaternion)
+
+	# Step B: Advance AnimationPlayer manually
+	_tps_anim.advance(delta)
+
+	# Step C: Snapshot fresh animated bone transforms
+	for b_idx in _proc_bones:
+		_saved_pos[b_idx] = _tps_skel.get_bone_pose_position(b_idx)
+		_saved_rot[b_idx] = _tps_skel.get_bone_pose_rotation(b_idx)
+	_has_saved_pose = true
+
+	# Step D: Character-space basis (Root cancels -90 deg X on CharacterArmature)
+	var char_basis: Basis = _get_live_bone_global_basis(_b_root) if _b_root >= 0 else Basis.IDENTITY
+
+	# Step E: Crouch pose (lower Body, bend thighs/knees, lean Torso forward, level Head)
+	if _crouch_weight > 0.005:
+		if _b_body >= 0:
+			_tps_skel.set_bone_pose_position(
+				_b_body,
+				_tps_skel.get_bone_pose_position(_b_body) + Vector3(0.0, -0.0025 * _crouch_weight, 0.0)
+			)
+		_rotate_bone_in_char_space(_b_uleg_l, char_basis, Vector3.RIGHT, deg_to_rad(-44.0) * _crouch_weight)
+		_rotate_bone_in_char_space(_b_uleg_r, char_basis, Vector3.RIGHT, deg_to_rad(-44.0) * _crouch_weight)
+		_rotate_bone_in_char_space(_b_lleg_l, char_basis, Vector3.RIGHT, deg_to_rad(84.0) * _crouch_weight)
+		_rotate_bone_in_char_space(_b_lleg_r, char_basis, Vector3.RIGHT, deg_to_rad(84.0) * _crouch_weight)
+		_rotate_bone_in_char_space(_b_torso, char_basis, Vector3.RIGHT, deg_to_rad(22.0) * _crouch_weight)
+		_rotate_bone_in_char_space(_b_head, char_basis, Vector3.RIGHT, deg_to_rad(-14.0) * _crouch_weight)
+
+	# Step F: Jump / Fall pose (asymmetric athletic leg tuck + Foot.L/R translation since feet are children of Root)
+	if _air_weight > 0.005:
+		var rise_t: float = clampf(velocity.y / JUMP_VELOCITY, -1.0, 1.0)
+		if _b_body >= 0:
+			_tps_skel.set_bone_pose_position(
+				_b_body,
+				_tps_skel.get_bone_pose_position(_b_body) + Vector3(0.0, 0.0004 * maxf(0.0, rise_t) * _air_weight, 0.0)
+			)
+		_rotate_bone_in_char_space(_b_uleg_l, char_basis, Vector3.RIGHT, deg_to_rad(-48.0) * _air_weight)
+		_rotate_bone_in_char_space(_b_lleg_l, char_basis, Vector3.RIGHT, deg_to_rad(68.0) * _air_weight)
+		_rotate_bone_in_char_space(_b_uleg_r, char_basis, Vector3.RIGHT, deg_to_rad(-20.0) * _air_weight)
+		_rotate_bone_in_char_space(_b_lleg_r, char_basis, Vector3.RIGHT, deg_to_rad(48.0) * _air_weight)
+		if _b_foot_l >= 0:
+			_tps_skel.set_bone_pose_position(
+				_b_foot_l,
+				_tps_skel.get_bone_pose_position(_b_foot_l) + Vector3(0.0, 0.0018, 0.0018) * _air_weight
+			)
+			_rotate_bone_in_char_space(_b_foot_l, char_basis, Vector3.RIGHT, deg_to_rad(18.0) * _air_weight)
+		if _b_foot_r >= 0:
+			_tps_skel.set_bone_pose_position(
+				_b_foot_r,
+				_tps_skel.get_bone_pose_position(_b_foot_r) + Vector3(0.0, 0.0008, -0.0006) * _air_weight
+			)
+			_rotate_bone_in_char_space(_b_foot_r, char_basis, Vector3.RIGHT, deg_to_rad(22.0) * _air_weight)
+		_rotate_bone_in_char_space(_b_torso, char_basis, Vector3.RIGHT, deg_to_rad(12.0) * _air_weight)
+		_rotate_bone_in_char_space(_b_uarm_r, char_basis, Vector3.RIGHT, deg_to_rad(-22.0) * _air_weight)
+		_rotate_bone_in_char_space(_b_uarm_r, char_basis, Vector3.BACK, deg_to_rad(-14.0) * _air_weight)
+		var l_balance: float = (1.0 - _flash_arm_weight) * _air_weight
+		if l_balance > 0.005:
+			_rotate_bone_in_char_space(_b_uarm_l, char_basis, Vector3.RIGHT, deg_to_rad(-22.0) * l_balance)
+			_rotate_bone_in_char_space(_b_uarm_l, char_basis, Vector3.BACK, deg_to_rad(14.0) * l_balance)
+
+	# Step G: TPS left-arm flashlight aiming pose (follows camera pitch smoothly)
+	if _flash_arm_weight > 0.005:
+		var pitch: float = clampf(_camera_rig.get_pitch_rad(), -0.38, 0.38) if _camera_rig != null else 0.0
+		_rotate_bone_in_char_space(_b_uarm_l, char_basis, Vector3.RIGHT, (deg_to_rad(-26.0) - pitch * 0.45) * _flash_arm_weight)
+		_rotate_bone_in_char_space(_b_larm_l, char_basis, Vector3.RIGHT, (deg_to_rad(-64.0) - pitch * 0.35) * _flash_arm_weight)
+
+	# Step H: Push updated bone pose to BoneAttachment3D and align TPS flashlight SpotLight3D origin
+	if _flashlight_on and _tps_torch_tip != null and _camera_rig != null:
+		_tps_skel.force_update_all_bone_transforms()
+		_camera_rig.sync_tps_flashlight_origin(_tps_torch_tip.global_position)
+
+
+func _get_live_bone_global_basis(b_idx: int) -> Basis:
+	var q := Quaternion.IDENTITY
+	var cur: int = b_idx
+	while cur >= 0:
+		q = _tps_skel.get_bone_pose_rotation(cur) * q
+		cur = _tps_skel.get_bone_parent(cur)
+	return Basis(q)
+
+
+func _rotate_bone_in_char_space(b_idx: int, char_basis: Basis, axis: Vector3, angle_rad: float) -> void:
+	if b_idx < 0 or absf(angle_rad) < 0.0005:
+		return
+	var parent_idx: int = _tps_skel.get_bone_parent(b_idx)
+	var parent_g_basis: Basis = _get_live_bone_global_basis(parent_idx) if parent_idx >= 0 else Basis.IDENTITY
+	var local_axis: Vector3 = (parent_g_basis.inverse() * (char_basis * axis)).normalized()
+	if local_axis.length_squared() < 0.001:
+		return
+	var cur_rot: Quaternion = _tps_skel.get_bone_pose_rotation(b_idx)
+	var delta_q := Quaternion(local_axis, angle_rad)
+	_tps_skel.set_bone_pose_rotation(b_idx, (delta_q * cur_rot).normalized())
 
 
 func set_mobile_move(vec: Vector2) -> void:
@@ -283,6 +518,7 @@ func toggle_flashlight() -> void:
 	_flashlight_on = not _flashlight_on
 	if _camera_rig != null:
 		_camera_rig.set_flashlight(_flashlight_on)
+	_update_tps_torch_visibility()
 	flashlight_changed.emit(_flashlight_on)
 
 
@@ -348,7 +584,15 @@ func _on_camera_mode_changed(mode: int) -> void:
 		_camera_rig.set_camera_mode(mode)
 	if _tps_visual != null:
 		_tps_visual.visible = (mode == GameConfig.CameraMode.TPS)
+	_update_tps_torch_visibility()
 	_update_tps_night_fill()
+
+
+func _update_tps_torch_visibility() -> void:
+	if _tps_torch_holder != null:
+		_tps_torch_holder.visible = _flashlight_on and (GameConfig.camera_mode == GameConfig.CameraMode.TPS)
+	if _tps_torch_lens_mat != null:
+		_tps_torch_lens_mat.emission_enabled = _flashlight_on
 
 
 func _update_tps_night_fill() -> void:

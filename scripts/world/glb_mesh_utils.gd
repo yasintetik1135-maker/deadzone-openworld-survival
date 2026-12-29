@@ -2,7 +2,11 @@ class_name GlbMeshUtils
 extends RefCounted
 ## Shared helpers for loading GLBs, computing transformed AABBs,
 ## applying Stylized Atmospheric Survival matte/dirty passes (with optional PBR map clearing),
-## applying triplanar bark detail to tree trunks, and extracting MultiMeshInstance3D meshes.
+## applying lightweight 1-fetch world-space bark shader to tree trunks,
+## lifting low pine foliage above FPS eye level, finding Skeleton3D nodes,
+## and extracting MultiMeshInstance3D meshes.
+
+const BARK_SHADER_PATH := "res://scripts/world/stylized_bark.gdshader"
 
 
 static func load_scene(glb_path: String) -> Node3D:
@@ -192,17 +196,126 @@ static func find_animation_player(root: Node) -> AnimationPlayer:
 	return null
 
 
+static func find_skeleton(root: Node) -> Skeleton3D:
+	if root is Skeleton3D:
+		return root as Skeleton3D
+	for child in root.get_children():
+		var found: Skeleton3D = find_skeleton(child)
+		if found != null:
+			return found
+	return null
+
+
+static func _build_bark_shader_material(
+	bark_shader: Shader,
+	bark_albedo: Texture2D,
+	base_color: Color,
+	contrast: float,
+	uv_scale: Vector2
+) -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = bark_shader
+	sm.set_shader_parameter("u_bark_albedo", bark_albedo)
+	sm.set_shader_parameter("u_base_color", base_color)
+	sm.set_shader_parameter("u_contrast", contrast)
+	sm.set_shader_parameter("u_uv_scale", uv_scale)
+	return sm
+
+
+static func _raise_foliage_surfaces(
+	src_mesh: ArrayMesh,
+	local_xf: Transform3D,
+	min_foliage_ratio: float,
+	is_foliage_flags: Array[bool],
+	surf_materials: Array[Material]
+) -> ArrayMesh:
+	var up_local: Vector3 = (local_xf.basis.inverse() * Vector3.UP).normalized()
+	if up_local.length_squared() < 0.001:
+		up_local = Vector3.UP
+
+	var sc: int = src_mesh.get_surface_count()
+	var tree_min_u: float = 1e20
+	var tree_max_u: float = -1e20
+	var surf_mins: Array[float] = []
+	var surf_maxs: Array[float] = []
+	var mdts: Array[MeshDataTool] = []
+
+	for s_idx in range(sc):
+		var mdt := MeshDataTool.new()
+		var err: int = mdt.create_from_surface(src_mesh, s_idx)
+		if err != OK:
+			return src_mesh
+		var s_min: float = 1e20
+		var s_max: float = -1e20
+		var vc: int = mdt.get_vertex_count()
+		for vi in range(vc):
+			var u: float = mdt.get_vertex(vi).dot(up_local)
+			if u < s_min:
+				s_min = u
+			if u > s_max:
+				s_max = u
+		if s_min < tree_min_u:
+			tree_min_u = s_min
+		if s_max > tree_max_u:
+			tree_max_u = s_max
+		surf_mins.append(s_min)
+		surf_maxs.append(s_max)
+		mdts.append(mdt)
+
+	var span_u: float = tree_max_u - tree_min_u
+	if span_u <= 0.00001:
+		return src_mesh
+
+	var target_min_u: float = tree_min_u + span_u * min_foliage_ratio
+	var modified := false
+	for s_idx in range(sc):
+		if not is_foliage_flags[s_idx]:
+			continue
+		var s_min: float = surf_mins[s_idx]
+		var s_max: float = surf_maxs[s_idx]
+		var s_span: float = s_max - s_min
+		if s_min < target_min_u and s_span > 0.00001 and s_max > target_min_u + 0.0001:
+			var mdt: MeshDataTool = mdts[s_idx]
+			var vc: int = mdt.get_vertex_count()
+			for vi in range(vc):
+				var v: Vector3 = mdt.get_vertex(vi)
+				var u: float = v.dot(up_local)
+				var t: float = clampf((u - s_min) / s_span, 0.0, 1.0)
+				var new_u: float = lerpf(target_min_u, s_max, t)
+				v += up_local * (new_u - u)
+				mdt.set_vertex(vi, v)
+			modified = true
+
+	if not modified:
+		return src_mesh
+
+	var rebuilt := ArrayMesh.new()
+	for s_idx in range(sc):
+		var mdt: MeshDataTool = mdts[s_idx]
+		mdt.commit_to_surface(rebuilt)
+		var mat: Material = surf_materials[s_idx]
+		if mat != null:
+			rebuilt.surface_set_material(s_idx, mat)
+	return rebuilt
+
+
 static func extract_all_mesh_instances(
 	glb_path: String,
 	matte_min_roughness: float = 0.86,
 	matte_specular: float = 0.14,
 	bark_albedo: Texture2D = null,
-	bark_normal: Texture2D = null
+	_bark_normal: Texture2D = null,
+	raise_low_foliage_ratio: float = 0.0,
+	is_birch: bool = false
 ) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var root: Node3D = load_scene(glb_path)
 	if root == null:
 		return entries
+
+	var bark_shader: Shader = null
+	if bark_albedo != null and ResourceLoader.exists(BARK_SHADER_PATH):
+		bark_shader = load(BARK_SHADER_PATH) as Shader
 
 	var visual_aabb: AABB = compute_visual_aabb(root)
 	var stack: Array[Dictionary] = [{"node": root, "xform": Transform3D.IDENTITY}]
@@ -218,39 +331,62 @@ static func extract_all_mesh_instances(
 			if mi.mesh != null:
 				var cloned_mesh: Mesh = mi.mesh.duplicate() as Mesh
 				var sc: int = cloned_mesh.get_surface_count()
+				var is_foliage_flags: Array[bool] = []
+				var surf_materials: Array[Material] = []
 				for s_idx in range(sc):
 					var surf_mat: Material = mi.get_surface_override_material(s_idx)
 					if surf_mat == null:
 						surf_mat = cloned_mesh.surface_get_material(s_idx)
+					var out_mat: Material = surf_mat
+					var foliage_flag := false
 					if surf_mat is BaseMaterial3D:
-						var m: BaseMaterial3D = clone_matte_material(
-							surf_mat,
-							matte_min_roughness,
-							0.08,
-							matte_specular,
-							Color.WHITE,
-							false
-						) as BaseMaterial3D
-						var mname: String = m.resource_name.to_lower()
-						var is_bark: bool = (
-							"wood" in mname
-							or "bark" in mname
-							or "trunk" in mname
-							or "log" in mname
+						var src_name: String = (surf_mat as BaseMaterial3D).resource_name.to_lower()
+						foliage_flag = ("green" in src_name) or ("leaf" in src_name)
+						var is_wood: bool = (
+							"wood" in src_name
+							or "bark" in src_name
+							or "trunk" in src_name
+							or "log" in src_name
 						)
-						if is_bark and bark_albedo != null:
-							m.albedo_texture = bark_albedo
-							m.albedo_color = m.albedo_color.lerp(Color.WHITE, 0.45)
-							m.uv1_triplanar = true
-							m.uv1_world_triplanar = true
-							m.uv1_scale = Vector3(0.45, 0.45, 0.45)
-							m.roughness = 0.92
-							m.metallic_specular = 0.10
-							if bark_normal != null:
-								m.normal_enabled = true
-								m.normal_texture = bark_normal
-								m.normal_scale = 0.58
-						cloned_mesh.surface_set_material(s_idx, m)
+						var is_birch_bark: bool = is_birch and ("white" in src_name)
+						if bark_shader != null and bark_albedo != null and is_birch_bark:
+							out_mat = _build_bark_shader_material(
+								bark_shader,
+								bark_albedo,
+								Color(0.76, 0.77, 0.72),
+								0.45,
+								Vector2(0.95, 0.60)
+							)
+						elif bark_shader != null and bark_albedo != null and is_wood:
+							out_mat = _build_bark_shader_material(
+								bark_shader,
+								bark_albedo,
+								Color(0.30, 0.19, 0.12),
+								0.72,
+								Vector2(0.85, 0.45)
+							)
+						else:
+							out_mat = clone_matte_material(
+								surf_mat,
+								matte_min_roughness,
+								0.08,
+								matte_specular,
+								Color.WHITE,
+								false
+							)
+						cloned_mesh.surface_set_material(s_idx, out_mat)
+					is_foliage_flags.append(foliage_flag)
+					surf_materials.append(out_mat)
+
+				if raise_low_foliage_ratio > 0.0 and cloned_mesh is ArrayMesh:
+					cloned_mesh = _raise_foliage_surfaces(
+						cloned_mesh as ArrayMesh,
+						cur_xf,
+						raise_low_foliage_ratio,
+						is_foliage_flags,
+						surf_materials
+					)
+
 				entries.append({
 					"mesh": cloned_mesh,
 					"local_transform": cur_xf,

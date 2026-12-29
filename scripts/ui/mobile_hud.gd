@@ -6,6 +6,8 @@ extends CanvasLayer
 signal lighting_mood_cycle_requested()
 
 var _player: PlayerController
+var _safe_root: Control
+var _crosshair_dot: ColorRect
 var _joystick: VirtualJoystick
 var _minimap: MinimapWidget
 var _stamina_bar: ProgressBar
@@ -41,6 +43,15 @@ var _style_flash_on: StyleBoxFlat
 
 func _ready() -> void:
 	layer = 1
+	_safe_root = Control.new()
+	_safe_root.name = "SafeAreaRoot"
+	_safe_root.anchor_left = 0.0
+	_safe_root.anchor_top = 0.0
+	_safe_root.anchor_right = 1.0
+	_safe_root.anchor_bottom = 1.0
+	_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_safe_root)
+
 	_init_styles()
 	_build_telemetry_panel()
 	_build_crosshair()
@@ -49,9 +60,52 @@ func _ready() -> void:
 	_build_action_buttons()
 	_build_utility_buttons()
 	_build_minimap()
+
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		vp.size_changed.connect(_apply_safe_area)
+	_apply_safe_area()
+
 	GameConfig.camera_mode_changed.connect(_on_camera_mode_changed)
 	_on_camera_mode_changed(GameConfig.camera_mode)
 	_refresh_telemetry()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		if OS.has_feature("android") or OS.has_feature("mobile"):
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		_apply_safe_area()
+
+
+func _apply_safe_area() -> void:
+	if _safe_root == null:
+		return
+	var safe: Rect2i = DisplayServer.get_display_safe_area()
+	var win_sz: Vector2i = DisplayServer.window_get_size()
+	var vp: Viewport = get_viewport()
+	var vp_sz: Vector2 = vp.get_visible_rect().size if vp != null else Vector2.ZERO
+
+	var left_pad := 0.0
+	var top_pad := 0.0
+	var right_pad := 0.0
+	var bottom_pad := 0.0
+	if win_sz.x > 0 and win_sz.y > 0 and safe.size.x > 0 and safe.size.y > 0 and vp_sz.x > 0.0 and vp_sz.y > 0.0:
+		var sx: float = vp_sz.x / float(win_sz.x)
+		var sy: float = vp_sz.y / float(win_sz.y)
+		left_pad = clampf(float(safe.position.x) * sx, 0.0, 96.0)
+		top_pad = clampf(float(safe.position.y) * sy, 0.0, 48.0)
+		right_pad = clampf(float(win_sz.x - (safe.position.x + safe.size.x)) * sx, 0.0, 96.0)
+		bottom_pad = clampf(float(win_sz.y - (safe.position.y + safe.size.y)) * sy, 0.0, 48.0)
+
+	if OS.has_feature("android") or OS.has_feature("mobile"):
+		left_pad = maxf(left_pad, 10.0)
+		right_pad = maxf(right_pad, 14.0)
+
+	_safe_root.offset_left = left_pad
+	_safe_root.offset_top = top_pad
+	_safe_root.offset_right = -right_pad
+	_safe_root.offset_bottom = -bottom_pad
 
 
 func bind_player(player: PlayerController, airliner_xz: Vector2, camp_xz: Vector2) -> void:
@@ -164,7 +218,7 @@ func _make_button(label_text: String, font_size: int = 14) -> Button:
 	btn.add_theme_stylebox_override("hover", _style_normal)
 	btn.add_theme_stylebox_override("pressed", _style_active)
 	btn.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(btn)
+	_safe_root.add_child(btn)
 	_hud_buttons.append(btn)
 	return btn
 
@@ -172,9 +226,9 @@ func _make_button(label_text: String, font_size: int = 14) -> Button:
 func _build_telemetry_panel() -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(18, 16)
-	panel.custom_minimum_size = Vector2(328, 0)
+	panel.custom_minimum_size = Vector2(352, 0)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(panel)
+	_safe_root.add_child(panel)
 
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.06, 0.09, 0.08, 0.72)
@@ -225,19 +279,19 @@ func _build_telemetry_panel() -> void:
 
 
 func _build_crosshair() -> void:
-	var dot := ColorRect.new()
-	dot.color = Color(0.92, 0.98, 0.88, 0.82)
-	dot.size = Vector2(6, 6)
-	dot.anchor_left = 0.5
-	dot.anchor_right = 0.5
-	dot.anchor_top = 0.5
-	dot.anchor_bottom = 0.5
-	dot.offset_left = -3
-	dot.offset_right = 3
-	dot.offset_top = -3
-	dot.offset_bottom = 3
-	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(dot)
+	_crosshair_dot = ColorRect.new()
+	_crosshair_dot.color = Color(0.92, 0.98, 0.88, 0.82)
+	_crosshair_dot.size = Vector2(6, 6)
+	_crosshair_dot.anchor_left = 0.5
+	_crosshair_dot.anchor_right = 0.5
+	_crosshair_dot.anchor_top = 0.5
+	_crosshair_dot.anchor_bottom = 0.5
+	_crosshair_dot.offset_left = -3
+	_crosshair_dot.offset_right = 3
+	_crosshair_dot.offset_top = -3
+	_crosshair_dot.offset_bottom = 3
+	_crosshair_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_crosshair_dot)
 
 
 func _build_prompt_and_toast() -> void:
@@ -250,7 +304,7 @@ func _build_prompt_and_toast() -> void:
 	_prompt_panel.anchor_bottom = 1.0
 	_prompt_panel.offset_top = -142
 	_prompt_panel.offset_bottom = -102
-	add_child(_prompt_panel)
+	_safe_root.add_child(_prompt_panel)
 
 	var pstyle := StyleBoxFlat.new()
 	pstyle.bg_color = Color(0.08, 0.14, 0.10, 0.86)
@@ -277,7 +331,7 @@ func _build_prompt_and_toast() -> void:
 	_toast_panel.anchor_bottom = 0.0
 	_toast_panel.offset_top = 16
 	_toast_panel.offset_bottom = 54
-	add_child(_toast_panel)
+	_safe_root.add_child(_toast_panel)
 
 	var tstyle := StyleBoxFlat.new()
 	tstyle.bg_color = Color(0.09, 0.12, 0.10, 0.86)
@@ -307,7 +361,7 @@ func _build_joystick() -> void:
 	_joystick.offset_right = 182
 	_joystick.offset_top = -178
 	_joystick.offset_bottom = -26
-	add_child(_joystick)
+	_safe_root.add_child(_joystick)
 
 
 func _build_action_buttons() -> void:
@@ -436,7 +490,7 @@ func _build_minimap() -> void:
 	_minimap.offset_right = -18
 	_minimap.offset_top = 74
 	_minimap.offset_bottom = 190
-	add_child(_minimap)
+	_safe_root.add_child(_minimap)
 
 
 func _on_stamina_changed(current: float, max_val: float, exhausted: bool) -> void:
@@ -485,9 +539,11 @@ func _on_interact_prompt_changed(prompt_text: String) -> void:
 		)
 
 
-func _on_camera_mode_changed(_mode: int) -> void:
+func _on_camera_mode_changed(mode: int) -> void:
 	if _btn_camera != null:
 		_btn_camera.text = "Kamera: %s" % GameConfig.get_camera_mode_label()
+	if _crosshair_dot != null:
+		_crosshair_dot.visible = (mode == GameConfig.CameraMode.FPS)
 
 
 func _update_toggle_styles() -> void:
@@ -508,17 +564,25 @@ func _refresh_telemetry() -> void:
 		adapter = adapter.substr(0, 16)
 	elif adapter.is_empty():
 		adapter = "Mobile"
-	var manifest_txt: String = "%d aktif (%d dosya) / %d ph" % [
+	var draw_calls: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+	var prims: float = float(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)) / 1000.0
+	var vp: Viewport = get_viewport()
+	var scale_pct: int = int(round(vp.scaling_3d_scale * 100.0)) if vp != null else 100
+	var manifest_txt: String = "%d/%d pkt (%d dosya, %d ph)" % [
 		AssetRegistry.ready_count,
+		AssetRegistry.total_count,
 		AssetRegistry.integrated_file_count,
 		AssetRegistry.placeholder_count,
 	]
 	if not AssetRegistry.manifest_loaded:
 		manifest_txt = "Manifest HATA"
-	_telemetry_label.text = "FPS: %d | %s | %s\nAssets: %s | Mod: %s" % [
+	_telemetry_label.text = "FPS: %d | %s | %s\nDC: %d | Tris: %.1fk | 3D: %d%% | %s\nAssets: %s" % [
 		fps,
 		adapter,
 		_stance_label,
-		manifest_txt,
+		draw_calls,
+		prims,
+		scale_pct,
 		GameConfig.get_camera_mode_label(),
+		manifest_txt,
 	]

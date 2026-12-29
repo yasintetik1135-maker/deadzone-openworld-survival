@@ -9,8 +9,8 @@ enum CameraMode {
 }
 
 const GAME_TITLE := "Deadzone Survival"
-const GAME_VERSION := "0.1.6-tps-polish"
-const VERSION_CODE := 4
+const GAME_VERSION := "0.1.7-perf-and-rig"
+const VERSION_CODE := 5
 
 # Open-world dimensions (4096 x 4096 m, 32 x 32 chunks of 128 m)
 const WORLD_SIZE_M := 4096.0
@@ -22,8 +22,17 @@ const MAX_TEXTURE_PX := 1024
 const TARGET_FPS := 60
 const MAX_DRAW_CALLS_CITY := 150
 const MAX_VISIBLE_TRIANGLES := 450000
+const MOBILE_RENDER_SCALE := 0.88
 
 var camera_mode: int = CameraMode.FPS
+
+
+func _ready() -> void:
+	if OS.has_feature("mobile") or OS.has_feature("android"):
+		var vp: Viewport = get_viewport()
+		if vp != null:
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+			vp.scaling_3d_scale = MOBILE_RENDER_SCALE
 
 
 func toggle_camera_mode() -> void:
