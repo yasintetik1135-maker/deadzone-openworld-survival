@@ -25,8 +25,8 @@ Sketchfab, Poly Pizza veya itch.io üzerinden `CC BY 4.0` lisanslı yeni bir mod
 
 CC0 1.0 varlıklar yasal olarak atıf zorunluluğu taşımaz; ancak topluluğa açık kaynak katkıları için yaratıcılara teşekkür ederiz:
 
-- **Quaternius** (`https://quaternius.com/`) — *Zombie Apocalypse Kit* (**Faz 1.5 entegre**: `Characters_Matt.glb`), *Survival Pack* (**Faz 1.5 entegre**: `Axe`, `Torch`, `Tent`, `Bonfire`, kamp/loot propları), *Ultimate Stylized Nature Pack* (**Faz 1.5 entegre**: 23 çam/yapraklı ağaç, çim, eğrelti, çalı, yosunlu kaya, kütük), *Modular Streets Pack*, *Ultimate Buildings Pack*, *Medieval Village MegaKit*, *Cars Pack*, *Ultimate Guns Pack*.
-- **Mint** (`https://mint.gg/`) — *Commercial Passenger Airliner* (**Faz 1.5 entegre**: 19.904 üçgen, 1K doku, mat/eskitme geçişi), *Low-Poly Zombie Character* (1.078 üçgen sürü modeli), *Low Poly Zombie*, *Low Poly Zombie Woman* ve kamu binaları (*Abandoned Hospital*, *School*, *Police Station*, *Brick Fire Station*, *Airport Terminal*, *Brick Train Station*, *Neoclassical Bank*, *Public Library*, *Abandoned Apartment*).
+- **Quaternius** (`https://quaternius.com/`) — *Ultimate Modular Men — Adventurer* (**Faz 1.6 entegre**: `Adventurer.glb`, 6.808 üçgen, 24 animasyon, insan oranlı), *Survival Pack* (**Faz 1.5/1.6 entegre**: 14 GLB), *Ultimate Stylized Nature Pack* (**Faz 1.5/1.6 entegre**: 23 GLB), *Zombie Apocalypse Kit* (Faz 3 zombi/köpek için ayrıldı), *Modular Streets Pack*, *Ultimate Buildings Pack*, *Medieval Village MegaKit*, *Cars Pack*, *Ultimate Guns Pack*.
+- **Mint** (`https://mint.gg/`) — *Commercial Passenger Airliner* (**Faz 1.5/1.6 entegre**: 19.904 üçgen, 1K doku, mat/kirli enkaz geçişi), *Low-Poly Zombie Character* (1.078 üçgen sürü modeli), *Low Poly Zombie*, *Low Poly Zombie Woman* ve kamu binaları (*Abandoned Hospital*, *School*, *Police Station*, *Brick Fire Station*, *Airport Terminal*, *Brick Train Station*, *Neoclassical Bank*, *Public Library*, *Abandoned Apartment*).
 - **Kenney** (`https://kenney.nl/`) — *City Kit (Roads, Commercial, Industrial, Suburban)*, *Graveyard Kit*, *Nature Kit*, *Survival Kit*, *Mini Characters*, *Car Kit*, *Blaster Kit*, *Starter-Kit-City-Builder* (yalnızca referans / `.glb` — Godot 4.6 sahneleri import edilmez).
 - **KayKit** (`https://kaylousberg.itch.io/`, GitHub `KayKit-Game-Assets`) — *City Builder Bits*, *Dungeon Pack*, *Forest Nature Pack*.
 - **Majadroid** (itch.io) — *3D Apocalyptic Building / City (CC0)*.
@@ -34,7 +34,7 @@ CC0 1.0 varlıklar yasal olarak atıf zorunluluğu taşımaz; ancak topluluğa a
 - **VerzatileDev** (itch.io) — *Walkie-Talkie (CC0)*.
 - **britdawgmasterfunk** (Sketchfab) — *Military Outpost Kit 1.0 (CC0)*.
 - **Polygonal Mind** (Sketchfab) — *Avatar Webcam - Bunker - CC0 Asset Pack*.
-- **Poly Haven** (`https://polyhaven.com/`) — 1K PBR dokular ve gökyüzü HDRI (CC0).
+- **Poly Haven** (`https://polyhaven.com/`) — *leafy_grass* ve *bark_brown_02* 1K CC0 detay dokuları (**Faz 1.6 entegre**: `diff` / `nor_gl`).
 - **ambientCG** (`https://ambientcg.com/`) — 1K PBR zemin/asfalt/beton/ahşap dokular (CC0).
 
 ---

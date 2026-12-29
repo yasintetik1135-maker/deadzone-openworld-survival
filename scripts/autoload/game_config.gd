@@ -9,8 +9,8 @@ enum CameraMode {
 }
 
 const GAME_TITLE := "Deadzone Survival"
-const GAME_VERSION := "0.1.5-visual-polish"
-const VERSION_CODE := 3
+const GAME_VERSION := "0.1.6-tps-polish"
+const VERSION_CODE := 4
 
 # Open-world dimensions (4096 x 4096 m, 32 x 32 chunks of 128 m)
 const WORLD_SIZE_M := 4096.0

@@ -1,10 +1,10 @@
 class_name CameraRig
 extends Node3D
-## Dual FPS (Layer 2 zero-clipping SubViewport viewmodel with gloved hands,
-## Quaternius Axe & matte Torch) / TPS (clamped SpringArm3D) camera rig.
+## Dual FPS (Layer 2 zero-clipping SubViewport viewmodel with sculpted gloved hands,
+## Quaternius Axe & matte Torch) / TPS (clamped SpringArm3D with canopy avoidance) camera rig.
 
-const STANDING_EYE_HEIGHT := 1.58
-const CROUCH_EYE_HEIGHT := 1.02
+const STANDING_EYE_HEIGHT := 1.60
+const CROUCH_EYE_HEIGHT := 1.04
 
 const FPS_MIN_PITCH_RAD := deg_to_rad(-78.0)
 const FPS_MAX_PITCH_RAD := deg_to_rad(78.0)
@@ -36,16 +36,16 @@ var _flashlight_pivot: Node3D
 var _torch_lens_mat: StandardMaterial3D
 
 var _current_mode: int = GameConfig.CameraMode.FPS
+var _lighting_mood: int = 0  # 0=Day, 1=Sunset, 2=Night
 var _pitch_rad: float = 0.0
 var _bob_phase: float = 0.0
 var _swing_timer: float = 0.0
 var _swing_duration: float = 0.38
 var _flashlight_on: bool = false
 
-# Pulled slightly back and down so tools sit cleanly in the lower corners
-var _axe_rest_pos := Vector3(0.35, -0.35, -0.62)
+var _axe_rest_pos := Vector3(0.35, -0.35, -0.60)
 var _axe_rest_rot := Vector3(deg_to_rad(-10.0), deg_to_rad(-12.0), deg_to_rad(8.0))
-var _flash_rest_pos := Vector3(-0.34, -0.33, -0.58)
+var _flash_rest_pos := Vector3(-0.34, -0.32, -0.56)
 var _flash_rest_rot := Vector3(deg_to_rad(-4.0), deg_to_rad(10.0), deg_to_rad(-3.0))
 
 
@@ -54,7 +54,7 @@ func _ready() -> void:
 	_build_viewmodel_layer()
 	set_camera_mode(GameConfig.camera_mode)
 	set_flashlight(false)
-	set_night_mode(false)
+	set_lighting_mood(0)
 
 
 func _process(_delta: float) -> void:
@@ -73,7 +73,7 @@ func _build_rig() -> void:
 	_main_camera = Camera3D.new()
 	_main_camera.name = "MainCamera"
 	_main_camera.fov = 72.0
-	_main_camera.near = 0.08
+	_main_camera.near = 0.06
 	_main_camera.far = 280.0
 	_main_camera.cull_mask = WORLD_LAYER
 	_main_camera.current = true
@@ -82,9 +82,10 @@ func _build_rig() -> void:
 	_spring_arm = SpringArm3D.new()
 	_spring_arm.name = "SpringArm"
 	_spring_arm.position = Vector3(0.46, 0.30, 0.0)
-	_spring_arm.spring_length = 3.15
-	_spring_arm.margin = 0.30
-	_spring_arm.collision_mask = 1 | 32  # world + building
+	_spring_arm.spring_length = 3.10
+	_spring_arm.margin = 0.32
+	# Collide with Layer 1 world solids AND Layer 6 pine-canopy camera blockers
+	_spring_arm.collision_mask = 1 | 32
 	var owner_body: CollisionObject3D = get_parent() as CollisionObject3D
 	if owner_body != null:
 		_spring_arm.add_excluded_object(owner_body.get_rid())
@@ -92,16 +93,16 @@ func _build_rig() -> void:
 
 	_tps_anchor = Node3D.new()
 	_tps_anchor.name = "TpsCameraAnchor"
-	_tps_anchor.position = Vector3(0.0, 0.0, 3.15)
+	_tps_anchor.position = Vector3(0.0, 0.0, 3.10)
 	_spring_arm.add_child(_tps_anchor)
 
-	# Soft feathered flashlight cone (no harsh circle cutoff)
+	# Soft feathered flashlight cone (energy & range dynamically adapt to Day/Sunset/Night!)
 	_flashlight = SpotLight3D.new()
 	_flashlight.name = "FlashlightSpot"
 	_flashlight.position = Vector3(-0.20, -0.14, -0.18)
 	_flashlight.light_color = Color(1.0, 0.94, 0.82)
-	_flashlight.light_energy = 3.8
-	_flashlight.spot_range = 46.0
+	_flashlight.light_energy = 0.75
+	_flashlight.spot_range = 18.0
 	_flashlight.spot_angle = 44.0
 	_flashlight.spot_angle_attenuation = 2.4
 	_flashlight.spot_attenuation = 1.35
@@ -109,12 +110,11 @@ func _build_rig() -> void:
 	_flashlight.visible = false
 	_head_pivot.add_child(_flashlight)
 
-	# Gentle close-range bounce spill so nearby grass/logs look natural
 	_flashlight_spill = OmniLight3D.new()
 	_flashlight_spill.name = "FlashlightSpill"
 	_flashlight_spill.position = Vector3(-0.18, -0.14, -0.55)
 	_flashlight_spill.light_color = Color(1.0, 0.92, 0.78)
-	_flashlight_spill.light_energy = 0.38
+	_flashlight_spill.light_energy = 0.0
 	_flashlight_spill.omni_range = 4.2
 	_flashlight_spill.omni_attenuation = 1.8
 	_flashlight_spill.shadow_enabled = false
@@ -123,7 +123,7 @@ func _build_rig() -> void:
 
 	_interact_ray = RayCast3D.new()
 	_interact_ray.name = "InteractRay"
-	_interact_ray.target_position = Vector3(0.0, 0.0, -4.0)
+	_interact_ray.target_position = Vector3(0.0, 0.0, -4.2)
 	_interact_ray.collision_mask = 1 | 4  # world + interactable
 	_interact_ray.collide_with_areas = true
 	_interact_ray.collide_with_bodies = true
@@ -152,6 +152,7 @@ func _build_viewmodel_layer() -> void:
 	_vm_viewport.own_world_3d = false
 	_vm_viewport.msaa_3d = Viewport.MSAA_DISABLED
 	_vm_viewport.positional_shadow_atlas_size = 0
+	_vm_viewport.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	_vm_container.add_child(_vm_viewport)
 
 	_vm_env = Environment.new()
@@ -164,8 +165,8 @@ func _build_viewmodel_layer() -> void:
 	_vm_camera.name = "ViewmodelCamera"
 	_vm_camera.cull_mask = VIEWMODEL_LAYER
 	_vm_camera.fov = 60.0
-	_vm_camera.near = 0.03
-	_vm_camera.far = 6.0
+	_vm_camera.near = 0.02
+	_vm_camera.far = 5.0
 	_vm_camera.environment = _vm_env
 	_vm_viewport.add_child(_vm_camera)
 
@@ -178,8 +179,6 @@ func _build_viewmodel_layer() -> void:
 
 
 func _build_axe_viewmodel() -> void:
-	# Quaternius Axe.glb: handle along Y (-0.8..+1.7), sharp LightGrey blade along -X (-0.87..-0.66).
-	# Rotating Y by -48 deg aims the sharp metal blade forward-left (-X, -Z) so the full profile reads clearly!
 	_axe_pivot = Node3D.new()
 	_axe_pivot.name = "AxePivot"
 	_axe_pivot.position = _axe_rest_pos
@@ -199,18 +198,10 @@ func _build_axe_viewmodel() -> void:
 		)
 		_axe_pivot.add_child(axe_scene)
 
-	# Stylized dark-gloved right hand + matte olive jacket sleeve (no bare tan cylinders!)
-	_attach_gloved_hand_and_sleeve(
-		_axe_pivot,
-		Vector3(0.0, -0.04, 0.01),
-		Vector3(0.11, -0.18, 0.28),
-		Vector3(deg_to_rad(32.0), deg_to_rad(-18.0), deg_to_rad(6.0))
-	)
+	_attach_sculpted_gloved_hand(_axe_pivot, true)
 
 
 func _build_flashlight_viewmodel() -> void:
-	# Quaternius Torch.glb: body stands upright along +Y, LightBlue lens at +Y (+1.05), DarkYellow switch at +Z.
-	# Basis X(-90) * Y(180) points the lens straight along -Z and keeps the switch cleanly on top (+Y).
 	_flashlight_pivot = Node3D.new()
 	_flashlight_pivot.name = "FlashlightPivot"
 	_flashlight_pivot.position = _flash_rest_pos
@@ -221,7 +212,7 @@ func _build_flashlight_viewmodel() -> void:
 	if flash_scene != null:
 		GlbMeshUtils.normalize_max_extent(flash_scene, 0.25, false)
 		var rot_basis: Basis = Basis.from_euler(Vector3(deg_to_rad(-90.0), 0.0, 0.0)) * Basis.from_euler(Vector3(0.0, PI, 0.0))
-		flash_scene.transform = Transform3D(rot_basis, Vector3(0.0, 0.0, 0.0)).scaled_local(flash_scene.scale)
+		flash_scene.transform = Transform3D(rot_basis, Vector3.ZERO).scaled_local(flash_scene.scale)
 		_style_torch_materials(flash_scene)
 		GlbMeshUtils.set_render_layers_recursive(
 			flash_scene,
@@ -230,51 +221,92 @@ func _build_flashlight_viewmodel() -> void:
 		)
 		_flashlight_pivot.add_child(flash_scene)
 
-	# Stylized dark-gloved left hand + matte olive jacket sleeve cleanly gripping flashlight from below
-	_attach_gloved_hand_and_sleeve(
-		_flashlight_pivot,
-		Vector3(0.0, -0.025, 0.05),
-		Vector3(-0.10, -0.16, 0.28),
-		Vector3(deg_to_rad(30.0), deg_to_rad(16.0), deg_to_rad(-6.0))
-	)
+	_attach_sculpted_gloved_hand(_flashlight_pivot, false)
 
 
-func _attach_gloved_hand_and_sleeve(
-	parent_node: Node3D,
-	grip_pos: Vector3,
-	sleeve_pos: Vector3,
-	sleeve_rot: Vector3
-) -> void:
-	var glove_mat := StandardMaterial3D.new()
-	glove_mat.albedo_color = Color(0.11, 0.12, 0.13)
-	glove_mat.roughness = 0.86
-	glove_mat.metallic_specular = 0.18
+func _attach_sculpted_gloved_hand(parent_node: Node3D, is_right: bool) -> void:
+	var sign_x: float = 1.0 if is_right else -1.0
 
 	var sleeve_mat := StandardMaterial3D.new()
-	sleeve_mat.albedo_color = Color(0.16, 0.20, 0.15)
+	sleeve_mat.albedo_color = Color(0.16, 0.21, 0.15)
 	sleeve_mat.roughness = 0.92
-	sleeve_mat.metallic_specular = 0.12
+	sleeve_mat.metallic_specular = 0.10
 
-	var hand_mesh := BoxMesh.new()
-	hand_mesh.size = Vector3(0.088, 0.092, 0.098)
-	var hand := MeshInstance3D.new()
-	hand.mesh = hand_mesh
-	hand.material_override = glove_mat
-	hand.position = grip_pos
-	hand.layers = VIEWMODEL_LAYER
-	hand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent_node.add_child(hand)
+	var cuff_mat := StandardMaterial3D.new()
+	cuff_mat.albedo_color = Color(0.10, 0.11, 0.12)
+	cuff_mat.roughness = 0.88
+	cuff_mat.metallic_specular = 0.14
 
-	var sleeve_mesh := BoxMesh.new()
-	sleeve_mesh.size = Vector3(0.108, 0.108, 0.34)
+	var glove_mat := StandardMaterial3D.new()
+	glove_mat.albedo_color = Color(0.13, 0.14, 0.15)
+	glove_mat.roughness = 0.82
+	glove_mat.metallic_specular = 0.20
+
+	var hand_root := Node3D.new()
+	hand_root.name = "RightGlovedHand" if is_right else "LeftGlovedHand"
+	hand_root.position = Vector3(0.0, -0.045, 0.025) if is_right else Vector3(0.0, -0.032, 0.055)
+	parent_node.add_child(hand_root)
+
+	# Contoured palm wrapping handle
+	var palm_mesh := BoxMesh.new()
+	palm_mesh.size = Vector3(0.072, 0.068, 0.080)
+	var palm := MeshInstance3D.new()
+	palm.mesh = palm_mesh
+	palm.material_override = glove_mat
+	palm.position = Vector3(sign_x * 0.012, -0.008, 0.012)
+	hand_root.add_child(palm)
+
+	# Curled fingers hugging opposite side of grip
+	var fingers_mesh := BoxMesh.new()
+	fingers_mesh.size = Vector3(0.040, 0.064, 0.052)
+	var fingers := MeshInstance3D.new()
+	fingers.mesh = fingers_mesh
+	fingers.material_override = glove_mat
+	fingers.position = Vector3(-sign_x * 0.026, -0.006, -0.010)
+	fingers.rotation_degrees = Vector3(0.0, sign_x * 16.0, sign_x * 10.0)
+	hand_root.add_child(fingers)
+
+	# Angled thumb resting upward along handle/switch
+	var thumb_mesh := BoxMesh.new()
+	thumb_mesh.size = Vector3(0.028, 0.026, 0.058)
+	var thumb := MeshInstance3D.new()
+	thumb.mesh = thumb_mesh
+	thumb.material_override = glove_mat
+	thumb.position = Vector3(sign_x * 0.020, 0.028, -0.016)
+	thumb.rotation_degrees = Vector3(16.0, -sign_x * 20.0, 0.0)
+	hand_root.add_child(thumb)
+
+	# Wrist cuff ring
+	var cuff_mesh := CylinderMesh.new()
+	cuff_mesh.top_radius = 0.044
+	cuff_mesh.bottom_radius = 0.048
+	cuff_mesh.height = 0.045
+	cuff_mesh.radial_segments = 8
+	var cuff := MeshInstance3D.new()
+	cuff.mesh = cuff_mesh
+	cuff.material_override = cuff_mat
+	cuff.position = Vector3(sign_x * 0.032, -0.040, 0.072)
+	cuff.rotation_degrees = Vector3(60.0, sign_x * 18.0, -sign_x * 10.0)
+	hand_root.add_child(cuff)
+
+	# Tapered matte olive jacket forearm leading cleanly off lower screen edge
+	var sleeve_mesh := CylinderMesh.new()
+	sleeve_mesh.top_radius = 0.048
+	sleeve_mesh.bottom_radius = 0.064
+	sleeve_mesh.height = 0.30
+	sleeve_mesh.radial_segments = 8
 	var sleeve := MeshInstance3D.new()
 	sleeve.mesh = sleeve_mesh
 	sleeve.material_override = sleeve_mat
-	sleeve.position = sleeve_pos
-	sleeve.rotation = sleeve_rot
-	sleeve.layers = VIEWMODEL_LAYER
-	sleeve.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent_node.add_child(sleeve)
+	sleeve.position = Vector3(sign_x * 0.088, -0.125, 0.215)
+	sleeve.rotation_degrees = Vector3(60.0, sign_x * 20.0, -sign_x * 10.0)
+	hand_root.add_child(sleeve)
+
+	GlbMeshUtils.set_render_layers_recursive(
+		hand_root,
+		VIEWMODEL_LAYER,
+		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	)
 
 
 func _style_axe_materials(node: Node) -> void:
@@ -287,8 +319,8 @@ func _style_axe_materials(node: Node) -> void:
 					var mat: BaseMaterial3D = src.duplicate() as BaseMaterial3D
 					var nlow: String = mat.resource_name.to_lower()
 					if "grey" in nlow or "steel" in nlow or "metal" in nlow:
-						mat.albedo_color = Color(0.68, 0.72, 0.76)
-						mat.roughness = 0.36
+						mat.albedo_color = Color(0.70, 0.74, 0.78)
+						mat.roughness = 0.35
 						mat.metallic = 0.68
 						mat.metallic_specular = 0.60
 					elif "red" in nlow:
@@ -320,16 +352,14 @@ func _style_torch_materials(node: Node) -> void:
 						mat.roughness = 0.22
 						mat.emission_enabled = false
 						mat.emission = Color(1.0, 0.93, 0.72)
-						mat.emission_energy_multiplier = 2.4
+						mat.emission_energy_multiplier = 2.2
 						_torch_lens_mat = mat as StandardMaterial3D
 					elif "yellow" in nlow:
-						# Matte muted dark ochre-yellow (no glossy toy plastic)
 						mat.albedo_color = Color(0.46, 0.37, 0.13)
 						mat.roughness = 0.86
 						mat.metallic = 0.08
 						mat.metallic_specular = 0.16
 					else:
-						# Matte dark charcoal rubber/metal grip
 						mat.albedo_color = Color(0.11, 0.12, 0.13)
 						mat.roughness = 0.86
 						mat.metallic = 0.14
@@ -387,19 +417,45 @@ func set_camera_mode(mode: int) -> void:
 
 func set_flashlight(enabled: bool) -> void:
 	_flashlight_on = enabled
-	if _flashlight != null:
-		_flashlight.visible = enabled
-	if _flashlight_spill != null:
-		_flashlight_spill.visible = enabled
-	if _torch_lens_mat != null:
-		_torch_lens_mat.emission_enabled = enabled
-		_torch_lens_mat.albedo_color = Color(1.0, 0.95, 0.78) if enabled else Color(0.35, 0.38, 0.42)
+	_apply_flashlight_state()
 
 
-func set_night_mode(is_night: bool) -> void:
+func set_lighting_mood(mood: int) -> void:
+	_lighting_mood = mood
 	if _vm_env != null:
-		_vm_env.ambient_light_color = Color(0.34, 0.44, 0.62) if is_night else Color(0.68, 0.73, 0.78)
-		_vm_env.ambient_light_energy = 0.44 if is_night else 0.72
+		if mood == 2:
+			_vm_env.ambient_light_color = Color(0.34, 0.44, 0.62)
+			_vm_env.ambient_light_energy = 0.44
+		elif mood == 1:
+			_vm_env.ambient_light_color = Color(0.70, 0.56, 0.48)
+			_vm_env.ambient_light_energy = 0.60
+		else:
+			_vm_env.ambient_light_color = Color(0.68, 0.73, 0.78)
+			_vm_env.ambient_light_energy = 0.72
+	_apply_flashlight_state()
+
+
+func _apply_flashlight_state() -> void:
+	if _flashlight != null:
+		_flashlight.visible = _flashlight_on
+		if _lighting_mood == 0:
+			# Subtle daytime beam so rocks/trees never blow out into harsh white spots
+			_flashlight.light_energy = 0.72
+			_flashlight.spot_range = 18.0
+		elif _lighting_mood == 1:
+			_flashlight.light_energy = 2.2
+			_flashlight.spot_range = 34.0
+		else:
+			_flashlight.light_energy = 4.0
+			_flashlight.spot_range = 48.0
+
+	if _flashlight_spill != null:
+		_flashlight_spill.visible = _flashlight_on and (_lighting_mood > 0)
+		_flashlight_spill.light_energy = 0.22 if _lighting_mood == 1 else 0.40
+
+	if _torch_lens_mat != null:
+		_torch_lens_mat.emission_enabled = _flashlight_on
+		_torch_lens_mat.albedo_color = Color(1.0, 0.95, 0.78) if _flashlight_on else Color(0.35, 0.38, 0.42)
 
 
 func trigger_axe_swing() -> void:
@@ -432,7 +488,6 @@ func update_procedural_motion(
 	if _swing_timer > 0.0:
 		_swing_timer = maxf(0.0, _swing_timer - delta)
 		var t: float = 1.0 - (_swing_timer / _swing_duration)
-		# Subtle wind-up then brisk diagonal chop inward-down
 		var arc: float = sin(t * PI)
 		swing_rot = Vector3(deg_to_rad(-48.0) * arc, deg_to_rad(24.0) * arc, deg_to_rad(32.0) * arc)
 		swing_off = Vector3(-0.10 * arc, 0.05 * arc, -0.15 * arc)

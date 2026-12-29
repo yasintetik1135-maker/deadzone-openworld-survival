@@ -487,6 +487,99 @@ def cmd_fetch_phase15() -> int:
     return 0
 
 
+def cmd_fetch_phase16() -> int:
+    import subprocess
+
+    print("=== PHASE 1.6 ASSET FETCH (Adventurer.glb + 1K Ground/Bark) ===")
+    report: dict[str, object] = {}
+
+    # 1) Quaternius Ultimate Modular Men — Adventurer.glb (CC0, clean 4-mesh human survivor, 24 anims, NO stray weapons!)
+    print("\n1) Quaternius Ultimate Modular Men — Adventurer.glb (CC0)")
+    adv_dir = ROOT / "assets/models/characters/quaternius_modular_men"
+    adv_dir.mkdir(parents=True, exist_ok=True)
+    adv_dest = adv_dir / "Adventurer.glb"
+
+    adv_urls: list[str] = []
+    try:
+        dl = subprocess.check_output(
+            ["gh", "api", "repos/Nossayba-dev/dress-upGame/contents/assets/characters/adventurer.glb", "--jq", ".download_url"],
+            stderr=subprocess.DEVNULL,
+        ).decode().strip()
+        if dl and dl != "null":
+            adv_urls.append(dl)
+    except Exception:
+        pass
+    adv_urls.extend([
+        "https://raw.githubusercontent.com/Nossayba-dev/dress-upGame/main/assets/characters/adventurer.glb",
+        "https://raw.githubusercontent.com/Nossayba-dev/dress-upGame/master/assets/characters/adventurer.glb",
+    ])
+    adv_data: bytes | None = None
+    last_err: Exception | None = None
+    for u in adv_urls:
+        try:
+            print(f"  [download] {u}")
+            cand = http_get_bytes(u, timeout=60)
+            if cand[:4] == b"glTF":
+                adv_data = cand
+                break
+        except Exception as exc:
+            last_err = exc
+    if adv_data is None:
+        raise RuntimeError(f"Failed to download Adventurer.glb: {last_err}")
+    adv_dest.write_bytes(adv_data)
+    adv_info = inspect_and_optimize_glb(adv_dest)
+    print(f"    anims: {adv_info['animations']}")
+    report["quaternius_modular_men"] = adv_info
+
+    # Remove old Characters_Matt.glb (chibi + 10 overlapping hand weapons)
+    old_matt_dir = ROOT / "assets/models/characters/quaternius_zombie_apocalypse_kit"
+    if old_matt_dir.exists():
+        for f in old_matt_dir.glob("*.glb"):
+            f.unlink()
+            print(f"  [removed] {f.relative_to(ROOT)}")
+
+    # 2) Poly Haven 1K CC0 Ground & Bark detail textures
+    print("\n2) Poly Haven 1K CC0 Ground (leafy_grass) & Bark (bark_brown_02 / fallback bark_bluegum)")
+    tex_dir = ROOT / "assets/textures/polyhaven"
+    tex_dir.mkdir(parents=True, exist_ok=True)
+    for old_f in tex_dir.glob("*"):
+        if old_f.is_file():
+            old_f.unlink()
+
+    tex_results: list[dict] = []
+
+    def fetch_ph_pair(candidates: list[str], prefix: str) -> str:
+        for asset_id in candidates:
+            try:
+                meta = json.loads(http_get_bytes(f"https://api.polyhaven.com/files/{asset_id}", timeout=20).decode("utf-8"))
+                diff_entry = meta.get("Diffuse", {}).get("1k", {}).get("jpg")
+                norm_entry = meta.get("nor_gl", {}).get("1k", {}).get("jpg")
+                if not diff_entry or not norm_entry:
+                    continue
+                for kind, entry in [("diff", diff_entry), ("nor_gl", norm_entry)]:
+                    fname = f"{asset_id}_{kind}_1k.jpg"
+                    dest = tex_dir / fname
+                    print(f"  [download] {fname} <- {entry['url']}")
+                    raw = http_get_bytes(entry["url"], timeout=60)
+                    dest.write_bytes(raw)
+                    w, h = downscale_image_file(dest, MAX_TEXTURE_SIZE)
+                    tex_results.append({"asset": asset_id, "file": fname, "dims": f"{w}x{h}", "kb": round(len(raw) / 1024.0, 1)})
+                return asset_id
+            except Exception as exc:
+                print(f"  [warn] Poly Haven {asset_id} failed: {exc}")
+        raise RuntimeError(f"Could not fetch {prefix} from candidates: {candidates}")
+
+    ground_id = fetch_ph_pair(["leafy_grass", "aerial_grass_rock", "forest_ground_04"], "ground")
+    bark_id = fetch_ph_pair(["bark_brown_02", "bark_bluegum", "bark_brown_01"], "bark")
+    report["polyhaven_textures"] = {"ground_id": ground_id, "bark_id": bark_id, "files": tex_results}
+
+    DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    report_path = DOWNLOADS_DIR / "phase16_fetch_report.json"
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"\n=== PHASE 1.6 FETCH COMPLETE === Report: {report_path}")
+    return 0
+
+
 def cmd_list(phase: int | None) -> int:
     data = load_manifest()
     assets = data.get("assets", [])
@@ -556,11 +649,14 @@ def main() -> int:
     parser.add_argument("--list", action="store_true", help="List manifest entries")
     parser.add_argument("--phase", type=int, default=None, help="Filter --list by phase_target")
     parser.add_argument("--fetch-phase15", action="store_true", help="Fetch cohesive Quaternius CC0 assets for Phase 1.5")
+    parser.add_argument("--fetch-phase16", action="store_true", help="Fetch Adventurer.glb & 1K ground/bark textures for Phase 1.6")
     parser.add_argument("--inspect-glb", metavar="PATH", help="Inspect/downscale a single GLB file")
     parser.add_argument("--search-polyhaven", metavar="QUERY", help="Search Poly Haven CC0 textures")
     parser.add_argument("--search-sketchfab", metavar="QUERY", help="Search downloadable Sketchfab models")
     args = parser.parse_args()
 
+    if args.fetch_phase16:
+        return cmd_fetch_phase16()
     if args.fetch_phase15:
         return cmd_fetch_phase15()
     if args.inspect_glb:

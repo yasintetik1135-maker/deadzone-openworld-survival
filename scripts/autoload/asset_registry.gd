@@ -8,6 +8,7 @@ var last_error: String = ""
 var total_count: int = 0
 var placeholder_count: int = 0
 var ready_count: int = 0
+var integrated_file_count: int = 0
 var cc_by_count: int = 0
 var _assets_by_id: Dictionary = {}
 
@@ -21,6 +22,7 @@ func load_manifest() -> void:
 	total_count = 0
 	placeholder_count = 0
 	ready_count = 0
+	integrated_file_count = 0
 	cc_by_count = 0
 	manifest_loaded = false
 	last_error = ""
@@ -67,6 +69,11 @@ func load_manifest() -> void:
 			placeholder_count += 1
 		elif status == "ready" or status == "integrated":
 			ready_count += 1
+			var imp: Variant = entry.get("imported_files", [])
+			if typeof(imp) == TYPE_ARRAY and (imp as Array).size() > 0:
+				integrated_file_count += (imp as Array).size()
+			else:
+				integrated_file_count += 1
 		if bool(entry.get("attribution_required", false)):
 			cc_by_count += 1
 

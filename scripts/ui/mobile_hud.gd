@@ -508,7 +508,11 @@ func _refresh_telemetry() -> void:
 		adapter = adapter.substr(0, 16)
 	elif adapter.is_empty():
 		adapter = "Mobile"
-	var manifest_txt: String = "%d aktif / %d ph" % [AssetRegistry.ready_count, AssetRegistry.placeholder_count]
+	var manifest_txt: String = "%d aktif (%d dosya) / %d ph" % [
+		AssetRegistry.ready_count,
+		AssetRegistry.integrated_file_count,
+		AssetRegistry.placeholder_count,
+	]
 	if not AssetRegistry.manifest_loaded:
 		manifest_txt = "Manifest HATA"
 	_telemetry_label.text = "FPS: %d | %s | %s\nAssets: %s | Mod: %s" % [

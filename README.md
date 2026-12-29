@@ -32,7 +32,8 @@ python3 tools/fetch_assets.py --list --phase 2
 ## Faz Takibi
 - [x] **Faz 0:** Proje klasör ağacı, `.gitignore`, `assets_manifest.json`, `CREDITS.md`, dünya/biyom mimarisi ([`docs/WORLD_BIOME_ARCHITECTURE.md`](docs/WORLD_BIOME_ARCHITECTURE.md)), `project.godot`, `export_presets.cfg`, GitHub Actions APK CI ve temel boot APK doğrulaması.
 - [x] **Faz 1:** Oyuncu karakteri (`CharacterBody3D`), FPS/TPS `CameraRig`, çoklu dokunmatik mobil HUD, stamina/fener ve orman test sahnesi (`v0.1.0-phase1`).
-- [x] **Faz 1.5 — Görsel Polish:** Tek stil **Stylized Atmospheric Survival** (`v0.1.5-visual-polish`): insan oranlı Quaternius `Characters_Matt`, `Survival Pack` & `Stylized Nature` (`4 aktif / 52 ph`), prosedürel stylized arazi shader'ı, düzeltilmiş FPS eldivenli balta/mat fener, dumanlı uçak enkazı, PCF5 yumuşak gölgeler, okunaklı gece ay ışığı, ayrı `Etkileşim` butonu ve minimap.
+- [x] **Faz 1.5 — Görsel Polish:** Tek stil **Stylized Atmospheric Survival** (`v0.1.5-visual-polish`).
+- [x] **Faz 1.6 — TPS & Doku Düzeltmesi (`v0.1.6-tps-polish`):** `Characters_Matt.glb` içindeki 10 silah mesh'i kaynaklı dev bozuk TPS mesh hatası kökten çözüldü (temiz 1:6 insan oranlı `Adventurer.glb`), **5 aktif paket (43 gerçek dosya) / 52 ph**, triplanar 1K `leafy_grass` zemin & `bark_brown_02` kabuk dokusu, sık 40–50 m çim, ağaç–kaya mesafe kilidi, Layer 6 çam dalı kamera koruması, mat/kirli uçak enkazı + çift duman, düz oturan kamp propları ve gündüz uyumlu fener.
 - [ ] **Faz 2:** `32×32` chunk streaming, `MultiMesh` orman/otoban/şehir ve uçak enkazı.
 - [ ] **Faz 3:** 3 katmanlı zombi sürüsü, yakın dövüş + ateşli silahlar, hayatta kalma, crafting ve inşa.
 - [ ] **Faz 4:** Özel POI mekânları (Tier 1–4), bunker alt-sahneleri ve boss zombiler.

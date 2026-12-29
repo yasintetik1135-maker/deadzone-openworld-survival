@@ -51,15 +51,12 @@
       "rig_family": "quaternius_humanoid",
       "instancing_strategy": "CharacterBody3D + Skeleton3D (oyuncu ve yakin dusman)",
       "local_path": "res://assets/models/characters/quaternius_zombie_apocalypse_kit/",
-      "status": "integrated",
+      "status": "placeholder",
       "placeholder_primitive": "CapsuleMesh(r=0.35, h=1.8)",
-      "replacement_plan": "Entegre edildi (Characters_Matt.glb, 20 animasyon, 512px atlas, 1.66 MB; Faz 2-3'te zombi/diger hayatta kalanlar eklenecek).",
+      "replacement_plan": "Faz 1.6 adli inceleme: Characters_Matt.glb 1:3 chibi oranli govdeye + el kemigine bagli ayni anda gorunur 10 silah mesh'ine (Guitar/Spear/WoodenBat_Saw/Rifle vb.) sahipti; TPS bozuk dev mesh hatasi bu nedenle cikti ve kaldirildi. Faz 3'te sadece silah mesh'leri temizlenmis zombi/kopek modelleri kullanilacak.",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 1,
-      "imported_files": [
-        "Characters_Matt.glb"
-      ]
+      "phase_target": 3
     },
     {
       "id": "mint_lowpoly_zombie_horde",
@@ -824,7 +821,7 @@
       "local_path": "res://assets/models/pois/commercial_airliner.glb",
       "status": "integrated",
       "placeholder_primitive": "BoxMesh(4.5x4.2x28)",
-      "replacement_plan": "Entegre edildi (Mint CC0 GLB; 3 gomulu 2K doku 1K'ya kucultuldu ve Faz 1.5'te mat/eskime gecisi + duman/enkaz ile uyarlandi).",
+      "replacement_plan": "Entegre edildi (19.904 ucgen, 1K doku; Faz 1.6'da gomulu metallicRoughnessTexture temizlenip mat/kirli enkaz tonu + cift duman + toprak tumsegi eklendi).",
       "requires_api_token": false,
       "token_env_var": null,
       "phase_target": 1,
@@ -1274,12 +1271,18 @@
       "rig_family": "pbr_texture",
       "instancing_strategy": "Paylasimli StandardMaterial3D + ETC2/ASTC VRAM sikistirma",
       "local_path": "res://assets/textures/polyhaven/",
-      "status": "placeholder",
+      "status": "integrated",
       "placeholder_primitive": "ProceduralSkyMaterial + Color albedo",
-      "replacement_plan": "Faz 1.5'te Stylized Atmospheric Survival uyumu icin gercekci dal/toprak dokusu kaldirildi (procedural stylized terrain shader aktif). HDRI Faz 2'de degerlendirilecek.",
+      "replacement_plan": "Entegre edildi (1K CC0 leafy_grass & bark_brown_02 diff/nor_gl — triplanar stylized zemin ve agac kabugu detay dokusu).",
       "requires_api_token": false,
       "token_env_var": null,
-      "phase_target": 2
+      "phase_target": 1,
+      "imported_files": [
+        "bark_brown_02_diff_1k.jpg",
+        "bark_brown_02_nor_gl_1k.jpg",
+        "leafy_grass_diff_1k.jpg",
+        "leafy_grass_nor_gl_1k.jpg"
+      ]
     },
     {
       "id": "ambientcg_pbr_1k",
@@ -1424,6 +1427,33 @@
       "requires_api_token": false,
       "token_env_var": null,
       "phase_target": 3
+    },
+    {
+      "id": "quaternius_modular_men",
+      "name": "Ultimate Modular Men (Adventurer)",
+      "category": "zombies_characters",
+      "role": "1:6 insan oranli, 4 temiz skinned govde mesh'li ve 24 animasyonlu CC0 hayatta kalan karakter (0 fazla silah mesh'i)",
+      "source_site": "Quaternius",
+      "url": "https://quaternius.com/",
+      "license": "CC0",
+      "attribution_required": false,
+      "credits_ref": null,
+      "format": "GLB",
+      "triangle_count": 6808,
+      "triangle_budget": 10000,
+      "max_texture_size": 0,
+      "rig_family": "quaternius_humanoid",
+      "instancing_strategy": "PlayerController TPS Skeleton3D + AnimationPlayer (24 animasyon)",
+      "local_path": "res://assets/models/characters/quaternius_modular_men/",
+      "status": "integrated",
+      "placeholder_primitive": "None (Integrated)",
+      "replacement_plan": "Entegre edildi (Adventurer.glb, 6.808 ucgen, 1.83m insan orani, 24 animasyon, 1.55 MB).",
+      "requires_api_token": false,
+      "token_env_var": null,
+      "phase_target": 1,
+      "imported_files": [
+        "Adventurer.glb"
+      ]
     }
   ]
 }

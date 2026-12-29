@@ -1,8 +1,8 @@
 extends Node3D
-## Phase 1.5 Forest Test Arena (240m x 240m, playable ±74m + forested horizon ridges).
-## Unified "Stylized Atmospheric Survival" palette using cohesive Quaternius CC0 kits
-## (Characters_Matt, Stylized Nature, Survival Pack), procedural stylized terrain shader,
-## weathered Mint airliner crash berm with smoke/debris, PCF5 soft shadows, and 3-mood lighting.
+## Phase 1.6 Forest Test Arena (240m x 240m, playable ±74m + forested horizon ridges).
+## Fixes: triplanar 1K leafy_grass ground & bark_brown_02 tree bark, zero rock-tree clipping
+## via spatial obstacle registry, Layer 6 pine-canopy camera blockers, dirty weathered airliner
+## with dual smoke plumes, raycast-aligned flat camp props, and dense 40-50m undergrowth.
 
 enum LightingMood { DAY, SUNSET, NIGHT }
 
@@ -15,10 +15,13 @@ const NATURE_DIR := "res://assets/models/nature/quaternius_stylized_nature/"
 const SURVIVAL_DIR := "res://assets/models/weapons_loot/quaternius_survival/"
 const AIRLINER_PATH := "res://assets/models/pois/commercial_airliner.glb"
 const TERRAIN_SHADER_PATH := "res://scripts/world/stylized_terrain.gdshader"
+const GROUND_DIFF_PATH := "res://assets/textures/polyhaven/leafy_grass_diff_1k.jpg"
+const GROUND_NORM_PATH := "res://assets/textures/polyhaven/leafy_grass_nor_gl_1k.jpg"
+const BARK_DIFF_PATH := "res://assets/textures/polyhaven/bark_brown_02_diff_1k.jpg"
+const BARK_NORM_PATH := "res://assets/textures/polyhaven/bark_brown_02_nor_gl_1k.jpg"
 
 const AIRLINER_POS := Vector2(0.0, -20.0)
 const AIRLINER_YAW_DEG := 118.0
-# Local +Z nose (14.96m from center) rotated by 118 deg around Y -> world XZ offset (+13.2, -7.0)
 const NOSE_POS := Vector2(13.2, -27.0)
 const CAMP_POS := Vector2(-8.0, -5.0)
 
@@ -31,7 +34,14 @@ var _player: PlayerController
 var _hud: MobileHUD
 var _mood: int = LightingMood.DAY
 var _static_colliders: StaticBody3D
+var _canopy_cam_blockers: StaticBody3D
 var _smoke_tex: GradientTexture2D
+var _bark_diff: Texture2D
+var _bark_norm: Texture2D
+
+# Spatial clearance list: [{"pos": Vector2, "radius": float}]
+var _placed_obstacles: Array[Dictionary] = []
+var _placed_tree_positions: Array[Vector2] = []
 
 
 func _ready() -> void:
@@ -42,6 +52,11 @@ func _ready() -> void:
 	_rng.seed = 4242
 
 	_smoke_tex = _build_soft_puff_texture()
+	if ResourceLoader.exists(BARK_DIFF_PATH):
+		_bark_diff = load(BARK_DIFF_PATH) as Texture2D
+	if ResourceLoader.exists(BARK_NORM_PATH):
+		_bark_norm = load(BARK_NORM_PATH) as Texture2D
+
 	_setup_lighting()
 	_build_terrain()
 	_build_boundaries()
@@ -51,6 +66,17 @@ func _ready() -> void:
 	_static_colliders.collision_layer = 1
 	_static_colliders.collision_mask = 0
 	add_child(_static_colliders)
+
+	# Dedicated Layer 6 blockers strictly for TPS SpringArm3D so camera never clips inside pine leaves
+	_canopy_cam_blockers = StaticBody3D.new()
+	_canopy_cam_blockers.name = "CanopyCamBlockers"
+	_canopy_cam_blockers.collision_layer = 32  # layer 6
+	_canopy_cam_blockers.collision_mask = 0
+	add_child(_canopy_cam_blockers)
+
+	_register_obstacle(AIRLINER_POS, 16.5)
+	_register_obstacle(NOSE_POS, 8.2)
+	_register_obstacle(CAMP_POS, 8.6)
 
 	_place_airliner()
 	_place_survival_camp()
@@ -67,8 +93,27 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _cycle_mood() -> void:
-	var next_mood: int = (_mood + 1) % 3
-	_apply_mood(next_mood)
+	_apply_mood((_mood + 1) % 3)
+
+
+func _register_obstacle(pos_xz: Vector2, radius: float) -> void:
+	_placed_obstacles.append({"pos": pos_xz, "radius": radius})
+
+
+func _is_clear_of_obstacles(pos_xz: Vector2, extra_margin: float) -> bool:
+	for obs in _placed_obstacles:
+		var o_pos: Vector2 = obs["pos"] as Vector2
+		var o_rad: float = float(obs["radius"])
+		if pos_xz.distance_to(o_pos) < o_rad + extra_margin:
+			return false
+	return true
+
+
+func _is_clear_of_trees(pos_xz: Vector2, min_spacing: float) -> bool:
+	for tp in _placed_tree_positions:
+		if pos_xz.distance_to(tp) < min_spacing:
+			return false
+	return true
 
 
 func _sample_height(x: float, z: float) -> float:
@@ -77,29 +122,57 @@ func _sample_height(x: float, z: float) -> float:
 	var n: float = _noise.get_noise_2d(x, z) * 0.5 + 0.5
 	var h: float = n * 4.2
 
-	# Flatten central clearing gently for camp + airliner crash zone
+	# Smoothly flatten central clearing around player spawn & camp so camp props sit completely level
 	var flat_t: float = clampf((dist_center - 16.0) / 16.0, 0.0, 1.0)
 	flat_t = flat_t * flat_t * (3.0 - 2.0 * flat_t)
 	h *= flat_t
 
-	# Sculpt natural dirt impact berm right around the buried airliner nose
-	var d_nose: float = p.distance_to(NOSE_POS)
-	if d_nose < 8.5:
-		var berm_t: float = 1.0 - (d_nose / 8.5)
-		h += berm_t * berm_t * 1.15
+	var d_camp: float = p.distance_to(CAMP_POS)
+	if d_camp < 10.5:
+		var camp_t: float = clampf((d_camp - 5.5) / 5.0, 0.0, 1.0)
+		camp_t = camp_t * camp_t * (3.0 - 2.0 * camp_t)
+		h *= camp_t
 
-	# Shallow skid furrow slightly behind the nose under fuselage
+	# Sculpt natural dirt impact berm around buried airliner nose
+	var d_nose: float = p.distance_to(NOSE_POS)
+	if d_nose < 8.8:
+		var berm_t: float = 1.0 - (d_nose / 8.8)
+		h += berm_t * berm_t * 1.25
+
+	# Shallow skid furrow slightly behind nose under fuselage
 	var d_crash: float = p.distance_to(AIRLINER_POS)
 	if d_crash < 10.0:
 		var trench_t: float = 1.0 - (d_crash / 10.0)
-		h -= trench_t * 0.22
+		h -= trench_t * 0.24
 
-	# Surrounding forested horizon ridge hills (70..120 m) so horizon is never empty
+	# Surrounding forested horizon ridge hills (64..120m)
 	if dist_center > 64.0:
 		var rim: float = clampf((dist_center - 64.0) / 52.0, 0.0, 1.0)
 		h += rim * rim * 17.5 + n * rim * 5.0
 
 	return h
+
+
+func _raycast_terrain_y(x: float, z: float) -> float:
+	if is_inside_tree():
+		var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+		if space != null:
+			var query := PhysicsRayQueryParameters3D.create(
+				Vector3(x, 40.0, z),
+				Vector3(x, -20.0, z),
+				1
+			)
+			var result: Dictionary = space.intersect_ray(query)
+			if not result.is_empty():
+				return (result["position"] as Vector3).y
+	return _sample_height(x, z)
+
+
+func _snap_to_ground_exact(node: Node3D, x: float, z: float, sink: float = 0.015) -> void:
+	node.position = Vector3.ZERO
+	var bounds: AABB = GlbMeshUtils.compute_world_bounds_after_transform(node)
+	var gy: float = _raycast_terrain_y(x, z)
+	node.position = Vector3(x, gy - bounds.position.y - sink, z)
 
 
 func _build_soft_puff_texture() -> GradientTexture2D:
@@ -144,13 +217,12 @@ func _setup_lighting() -> void:
 	_sun.shadow_bias = 0.04
 	_sun.shadow_normal_bias = 1.6
 	_sun.shadow_blur = 1.6
-	_sun.shadow_opacity = 0.78
+	_sun.shadow_opacity = 0.76
 	add_child(_sun)
 
 
 func _apply_mood(mood: int) -> void:
 	_mood = mood
-	var is_night := false
 	var label := "Gündüz"
 	var highlighted := false
 
@@ -184,8 +256,6 @@ func _apply_mood(mood: int) -> void:
 		label = "Gün Batımı"
 		highlighted = true
 	else:
-		# Readable cool moonlit navy night (NOT pitch black!)
-		is_night = true
 		_sky_mat.sky_top_color = Color(0.03, 0.06, 0.14)
 		_sky_mat.sky_horizon_color = Color(0.10, 0.16, 0.28)
 		_sky_mat.ground_bottom_color = Color(0.02, 0.04, 0.08)
@@ -202,7 +272,7 @@ func _apply_mood(mood: int) -> void:
 		highlighted = true
 
 	if _player != null:
-		_player.set_night_mode(is_night)
+		_player.set_lighting_mood(mood)
 	if _hud != null:
 		_hud.set_mood_label(label, highlighted)
 
@@ -212,6 +282,7 @@ func _build_terrain() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var step: float = ARENA_SIZE / float(GRID_RES)
+	var uv_s := 0.25
 	for iz in range(GRID_RES):
 		for ix in range(GRID_RES):
 			var x0: float = -HALF_SIZE + float(ix) * step
@@ -224,15 +295,22 @@ func _build_terrain() -> void:
 			var v01 := Vector3(x0, _sample_height(x0, z1), z1)
 			var v11 := Vector3(x1, _sample_height(x1, z1), z1)
 
+			st.set_uv(Vector2(x0 * uv_s, z0 * uv_s))
 			st.add_vertex(v00)
+			st.set_uv(Vector2(x1 * uv_s, z0 * uv_s))
 			st.add_vertex(v10)
+			st.set_uv(Vector2(x0 * uv_s, z1 * uv_s))
 			st.add_vertex(v01)
 
+			st.set_uv(Vector2(x1 * uv_s, z0 * uv_s))
 			st.add_vertex(v10)
+			st.set_uv(Vector2(x1 * uv_s, z1 * uv_s))
 			st.add_vertex(v11)
+			st.set_uv(Vector2(x0 * uv_s, z1 * uv_s))
 			st.add_vertex(v01)
 
 	st.generate_normals()
+	st.generate_tangents()
 	var mesh: ArrayMesh = st.commit()
 
 	var shader_mat := ShaderMaterial.new()
@@ -241,6 +319,10 @@ func _build_terrain() -> void:
 	shader_mat.set_shader_parameter("u_camp_pos", CAMP_POS)
 	shader_mat.set_shader_parameter("u_crash_pos", AIRLINER_POS)
 	shader_mat.set_shader_parameter("u_nose_pos", NOSE_POS)
+	if ResourceLoader.exists(GROUND_DIFF_PATH):
+		shader_mat.set_shader_parameter("u_ground_albedo", load(GROUND_DIFF_PATH) as Texture2D)
+	if ResourceLoader.exists(GROUND_NORM_PATH):
+		shader_mat.set_shader_parameter("u_ground_normal", load(GROUND_NORM_PATH) as Texture2D)
 
 	var terrain_inst := MeshInstance3D.new()
 	terrain_inst.name = "StylizedForestTerrain"
@@ -281,12 +363,6 @@ func _build_boundaries() -> void:
 		walls.add_child(cs)
 
 
-func _snap_to_ground(node: Node3D, x: float, z: float, sink: float = 0.02) -> void:
-	var bounds: AABB = GlbMeshUtils.compute_visual_aabb(node)
-	var gy: float = _sample_height(x, z)
-	node.position = Vector3(x, gy - bounds.position.y * node.scale.y - sink, z)
-
-
 func _place_airliner() -> void:
 	var plane_root: Node3D = GlbMeshUtils.load_scene(AIRLINER_PATH)
 	if plane_root == null:
@@ -295,16 +371,22 @@ func _place_airliner() -> void:
 	var ground_y: float = _sample_height(AIRLINER_POS.x, AIRLINER_POS.y)
 	var holder := Node3D.new()
 	holder.name = "CrashedAirliner"
-	# Shallow natural resting angle embedded cleanly into the sculpted crash berm
-	holder.position = Vector3(AIRLINER_POS.x, ground_y + 4.35, AIRLINER_POS.y)
-	holder.rotation_degrees = Vector3(2.0, AIRLINER_YAW_DEG, -10.5)
+	holder.position = Vector3(AIRLINER_POS.x, ground_y + 3.65, AIRLINER_POS.y)
+	holder.rotation_degrees = Vector3(4.2, AIRLINER_YAW_DEG, -14.0)
 	add_child(holder)
 
 	GlbMeshUtils.normalize_max_extent(plane_root, 30.0, false)
-	GlbMeshUtils.apply_stylized_matte_pass(plane_root, 0.85, 0.12, 0.16, Color(0.84, 0.86, 0.84))
+	# clear_pbr_maps=true clears embedded metallicRoughnessTexture so fuselage is truly weathered matte!
+	GlbMeshUtils.apply_stylized_matte_pass(
+		plane_root,
+		0.94,
+		0.05,
+		0.08,
+		Color(0.58, 0.59, 0.55),
+		true
+	)
 	holder.add_child(plane_root)
 
-	# Simplified fuselage + wing colliders aligned with lower belly
 	var body := StaticBody3D.new()
 	body.collision_layer = 1
 	body.collision_mask = 0
@@ -324,13 +406,14 @@ func _place_airliner() -> void:
 	wing_col.position = Vector3(0.0, -3.2, -1.5)
 	body.add_child(wing_col)
 
-	# Mask nose impact seam with rocks, debris logs, and rising dark smoke
+	# Impact berm rocks, knocked-over stump, and debris logs around nose & wingtip
 	var nose_y: float = _sample_height(NOSE_POS.x, NOSE_POS.y)
 	var debris_rocks: Array[Dictionary] = [
-		{"f": "Rock_Moss_1.glb", "off": Vector2(-2.2, 1.6), "h": 1.65, "yaw": 24.0},
-		{"f": "Rock_1.glb", "off": Vector2(2.4, 1.2), "h": 1.85, "yaw": 110.0},
-		{"f": "Rock_Moss_3.glb", "off": Vector2(0.8, -2.6), "h": 1.45, "yaw": -40.0},
-		{"f": "Rock_3.glb", "off": Vector2(-3.1, -0.8), "h": 1.25, "yaw": 75.0},
+		{"f": "Rock_Moss_1.glb", "off": Vector2(-2.2, 1.8), "h": 1.75, "yaw": 24.0},
+		{"f": "Rock_1.glb", "off": Vector2(2.6, 1.1), "h": 2.0, "yaw": 110.0},
+		{"f": "Rock_Moss_3.glb", "off": Vector2(0.8, -2.5), "h": 1.5, "yaw": -40.0},
+		{"f": "Rock_3.glb", "off": Vector2(-3.2, -0.7), "h": 1.35, "yaw": 75.0},
+		{"f": "Rock_Moss_1.glb", "off": Vector2(-11.0, 7.5), "h": 1.55, "yaw": 140.0},
 	]
 	for d in debris_rocks:
 		var m: Node3D = GlbMeshUtils.load_scene(NATURE_DIR + str(d["f"]))
@@ -339,29 +422,47 @@ func _place_airliner() -> void:
 			GlbMeshUtils.apply_stylized_matte_pass(m, 0.88, 0.05, 0.14)
 			var off: Vector2 = d["off"] as Vector2
 			m.rotation_degrees = Vector3(0.0, float(d["yaw"]), 0.0)
-			_snap_to_ground(m, NOSE_POS.x + off.x, NOSE_POS.y + off.y, 0.25)
+			_snap_to_ground_exact(m, NOSE_POS.x + off.x, NOSE_POS.y + off.y, 0.25)
 			add_child(m)
+
+	var debris_stump: Node3D = GlbMeshUtils.load_scene(NATURE_DIR + "TreeStump_Moss.glb")
+	if debris_stump != null:
+		GlbMeshUtils.normalize_height(debris_stump, 0.95, false)
+		GlbMeshUtils.apply_stylized_matte_pass(debris_stump, 0.90, 0.04, 0.12)
+		debris_stump.rotation_degrees = Vector3(0.0, 18.0, 0.0)
+		_snap_to_ground_exact(debris_stump, NOSE_POS.x - 4.4, NOSE_POS.y + 4.0, 0.10)
+		add_child(debris_stump)
 
 	var debris_log: Node3D = GlbMeshUtils.load_scene(SURVIVAL_DIR + "WoodLog.glb")
 	if debris_log != null:
-		GlbMeshUtils.normalize_max_extent(debris_log, 3.4, false)
+		GlbMeshUtils.normalize_max_extent(debris_log, 3.6, false)
 		GlbMeshUtils.apply_stylized_matte_pass(debris_log, 0.88, 0.05, 0.12)
 		debris_log.rotation_degrees = Vector3(0.0, 52.0, 0.0)
-		_snap_to_ground(debris_log, NOSE_POS.x - 2.6, NOSE_POS.y + 3.2, 0.08)
+		_snap_to_ground_exact(debris_log, NOSE_POS.x - 2.6, NOSE_POS.y + 3.2, 0.08)
 		add_child(debris_log)
 
-	# Rising dark crash smoke plume at nose impact
-	var smoke := _create_smoke_particles(
-		18,
-		4.2,
-		Color(0.20, 0.20, 0.22, 0.50),
-		Vector3(NOSE_POS.x - 1.2, nose_y + 1.2, NOSE_POS.y + 0.6),
-		2.6
+	# Dual rising dark smoke plumes (thick plume at buried nose + lighter engine smoke near wing)
+	var nose_smoke := _create_smoke_particles(
+		20,
+		4.6,
+		Color(0.14, 0.14, 0.16, 0.56),
+		Vector3(NOSE_POS.x - 1.1, nose_y + 1.0, NOSE_POS.y + 0.5),
+		2.8
 	)
-	smoke.name = "AirlinerCrashSmoke"
-	add_child(smoke)
+	nose_smoke.name = "AirlinerNoseSmoke"
+	add_child(nose_smoke)
 
-	# Ground-aligned emergency supply drop beside the fuselage (no floating orange box!)
+	var engine_smoke := _create_smoke_particles(
+		14,
+		3.8,
+		Color(0.28, 0.29, 0.32, 0.38),
+		Vector3(AIRLINER_POS.x - 4.2, ground_y + 1.5, AIRLINER_POS.y + 3.8),
+		2.0
+	)
+	engine_smoke.name = "AirlinerEngineSmoke"
+	add_child(engine_smoke)
+
+	# Ground-aligned emergency supply drop beside fuselage
 	_place_survival_prop(
 		"FirstAidKit.glb",
 		5.2,
@@ -373,7 +474,7 @@ func _place_airliner() -> void:
 		"Bandaj (x2) ve antiseptik bulundu (Faz 3 envanterine bağlanacak)."
 	)
 	_place_survival_prop("Backpack.glb", 4.3, -12.3, 0.78, -32.0, 0.02, "Sırt Çantasını İncele", "Pil, su ve işaret fişeği tespit edildi.")
-	_place_survival_prop("GasCan.glb", 6.1, -12.2, 0.58, 12.0, 0.02, "", "")
+	_place_survival_prop("GasCan.glb", 6.1, -12.2, 0.58, 12.0, 0.015, "", "")
 
 
 func _create_smoke_particles(
@@ -424,14 +525,14 @@ func _create_smoke_particles(
 
 
 func _place_survival_camp() -> void:
-	# Stylized Quaternius Survival Pack camp — all snapped cleanly to terrain height
-	_place_survival_prop("Tent.glb", CAMP_POS.x - 4.0, CAMP_POS.y - 1.6, 2.35, 34.0, 0.04, "", "")
-	_place_survival_prop("Backpack.glb", CAMP_POS.x - 2.3, CAMP_POS.y + 0.6, 0.72, -48.0, 0.02, "", "")
-	_place_survival_prop("PropaneTank.glb", CAMP_POS.x + 2.8, CAMP_POS.y - 1.4, 0.92, 18.0, 0.02, "", "")
-	_place_survival_prop("GasCan.glb", CAMP_POS.x + 3.5, CAMP_POS.y - 0.6, 0.56, -24.0, 0.02, "", "")
-	_place_survival_prop("WaterBottle_1.glb", CAMP_POS.x - 1.2, CAMP_POS.y + 1.5, 0.36, 0.0, 0.01, "", "")
-	_place_survival_prop("Can_Closed.glb", CAMP_POS.x - 0.7, CAMP_POS.y + 1.7, 0.22, 15.0, 0.01, "", "")
-	_place_survival_prop("Shovel.glb", CAMP_POS.x - 2.8, CAMP_POS.y - 3.3, 1.32, 65.0, 0.08, "", "")
+	# Entire camp clearing is flattened to y=0.0 and every prop uses exact post-transform grounding
+	_place_survival_prop("Tent.glb", CAMP_POS.x - 4.0, CAMP_POS.y - 1.6, 2.35, 34.0, 0.02, "", "")
+	_place_survival_prop("Backpack.glb", CAMP_POS.x - 2.3, CAMP_POS.y + 0.6, 0.72, -48.0, 0.015, "", "")
+	_place_survival_prop("PropaneTank.glb", CAMP_POS.x + 2.8, CAMP_POS.y - 1.4, 0.92, 18.0, 0.015, "", "")
+	_place_survival_prop("GasCan.glb", CAMP_POS.x + 3.5, CAMP_POS.y - 0.6, 0.56, -24.0, 0.01, "", "")
+	_place_survival_prop("WaterBottle_1.glb", CAMP_POS.x - 1.2, CAMP_POS.y + 1.5, 0.36, 0.0, 0.005, "", "")
+	_place_survival_prop("Can_Closed.glb", CAMP_POS.x - 0.7, CAMP_POS.y + 1.7, 0.22, 15.0, 0.005, "", "")
+	_place_survival_prop("Shovel.glb", CAMP_POS.x - 2.8, CAMP_POS.y - 3.3, 1.32, 65.0, 0.04, "", "")
 	_place_survival_prop(
 		"Radio.glb",
 		CAMP_POS.x + 2.2,
@@ -453,29 +554,26 @@ func _place_survival_camp() -> void:
 		"Kamp ilk yardım seti hazır."
 	)
 
-	# Stacked wood logs near bonfire (acting as camp seating)
-	_place_survival_prop("WoodLog.glb", CAMP_POS.x + 0.3, CAMP_POS.y - 2.3, 2.1, 14.0, 0.06, "", "", true)
-	_place_survival_prop("WoodLog.glb", CAMP_POS.x - 2.1, CAMP_POS.y + 0.1, 1.9, 106.0, 0.06, "", "", true)
+	_place_survival_prop("WoodLog.glb", CAMP_POS.x + 0.3, CAMP_POS.y - 2.3, 2.1, 14.0, 0.04, "", "", true)
+	_place_survival_prop("WoodLog.glb", CAMP_POS.x - 2.1, CAMP_POS.y + 0.1, 1.9, 106.0, 0.04, "", "", true)
 
-	# Interactive Bonfire + soft warm flickering OmniLight3D + gentle smoke
 	var fire_x: float = CAMP_POS.x
 	var fire_z: float = CAMP_POS.y
-	var fire_y: float = _sample_height(fire_x, fire_z)
+	var fire_y: float = _raycast_terrain_y(fire_x, fire_z)
 
 	var bonfire: Node3D = GlbMeshUtils.load_scene(SURVIVAL_DIR + "Bonfire.glb")
 	if bonfire != null:
 		GlbMeshUtils.normalize_max_extent(bonfire, 1.65, false)
 		GlbMeshUtils.apply_stylized_matte_pass(bonfire, 0.88, 0.05, 0.12)
-		_snap_to_ground(bonfire, fire_x, fire_z, 0.04)
+		_snap_to_ground_exact(bonfire, fire_x, fire_z, 0.025)
 		add_child(bonfire)
 
 	var fire_flames: Node3D = GlbMeshUtils.load_scene(SURVIVAL_DIR + "Bonfire_Fire.glb")
 	if fire_flames != null:
 		GlbMeshUtils.normalize_max_extent(fire_flames, 1.65, false)
-		_snap_to_ground(fire_flames, fire_x, fire_z, 0.04)
+		_snap_to_ground_exact(fire_flames, fire_x, fire_z, 0.025)
 		add_child(fire_flames)
 
-	# Soft wide warm light raised slightly so ground doesn't show a harsh orange ring
 	var fire_light := OmniLight3D.new()
 	fire_light.name = "CampfireLight"
 	fire_light.position = Vector3(fire_x, fire_y + 1.38, fire_z)
@@ -530,19 +628,16 @@ func _place_survival_prop(
 		GlbMeshUtils.normalize_height(model, target_size, false)
 	GlbMeshUtils.apply_stylized_matte_pass(model, 0.84, 0.14, 0.16)
 	model.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
-	_snap_to_ground(model, x, z, sink)
+	_snap_to_ground_exact(model, x, z, sink)
 	add_child(model)
 
-	# Simple box collider only for larger solid props
 	if target_size >= 0.9:
-		var bounds: AABB = GlbMeshUtils.compute_visual_aabb(model)
-		var col_sz: Vector3 = bounds.size * model.scale.x
+		var bounds: AABB = GlbMeshUtils.compute_world_bounds_after_transform(model)
 		var cs := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(maxf(0.4, col_sz.x * 0.85), maxf(0.5, col_sz.y * 0.9), maxf(0.4, col_sz.z * 0.85))
+		box.size = Vector3(maxf(0.4, bounds.size.x * 0.85), maxf(0.5, bounds.size.y * 0.9), maxf(0.4, bounds.size.z * 0.85))
 		cs.shape = box
-		cs.position = Vector3(x, _sample_height(x, z) + box.size.y * 0.5, z)
-		cs.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+		cs.position = Vector3(x, _raycast_terrain_y(x, z) + box.size.y * 0.5, z)
 		_static_colliders.add_child(cs)
 
 	if not prompt.is_empty():
@@ -551,7 +646,7 @@ func _place_survival_prop(
 		area.interact_message = msg
 		area.collision_layer = 4
 		area.collision_mask = 0
-		area.position = Vector3(x, _sample_height(x, z) + maxf(0.45, target_size * 0.5), z)
+		area.position = Vector3(x, _raycast_terrain_y(x, z) + maxf(0.45, target_size * 0.5), z)
 		var acs := CollisionShape3D.new()
 		var sph := SphereShape3D.new()
 		sph.radius = maxf(0.75, target_size * 0.7)
@@ -560,21 +655,14 @@ func _place_survival_prop(
 		add_child(area)
 
 
-func _is_clear_spot(x: float, z: float, min_center_r: float) -> bool:
-	var p := Vector2(x, z)
-	if p.length() < min_center_r:
-		return false
-	if p.distance_to(AIRLINER_POS) < 16.0:
-		return false
-	if p.distance_to(NOSE_POS) < 8.0:
-		return false
-	if p.distance_to(CAMP_POS) < 8.2:
-		return false
-	return true
-
-
 func _populate_forest_multimesh() -> void:
-	# 1) Playable-zone dense cohesive Quaternius trees
+	# Order matters: place ROCKS FIRST and register obstacle radii so TREES NEVER clip inside rocks!
+
+	# 1) Boulders & rocks (120: mixed large boulders + small stones)
+	var rock_variants: Array[String] = ["Rock_1.glb", "Rock_3.glb", "Rock_Moss_1.glb", "Rock_Moss_3.glb"]
+	_scatter_rocks(rock_variants, 120, 8.5, 72.0)
+
+	# 2) Playable-zone dense trees with triplanar bark, strict rock clearance, and Layer 6 pine-canopy camera blockers
 	var tree_variants: Array[String] = [
 		"PineTree_1.glb",
 		"PineTree_2.glb",
@@ -585,111 +673,195 @@ func _populate_forest_multimesh() -> void:
 		"BirchTree_1.glb",
 		"CommonTree_Dead_1.glb",
 	]
-	_scatter_multimesh_group(
-		"Trees",
-		tree_variants,
-		148,
-		14.0,
-		71.0,
-		6.8,
-		11.8,
-		155.0,
-		GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
-		0.42,
-		false
-	)
+	_scatter_trees(tree_variants, 148, 13.5, 71.0, 6.8, 11.8)
 
-	# 2) Distant horizon ridge silhouette trees (framing every empty hilltop, NO shadow/colliders)
+	# 3) Distant horizon ridge silhouette pines (r: 72..115m, shadowless, no colliders)
 	var horizon_pines: Array[String] = ["PineTree_2.glb", "PineTree_4.glb"]
-	_scatter_multimesh_group(
-		"HorizonTrees",
-		horizon_pines,
-		84,
-		72.0,
-		114.0,
-		10.5,
-		15.5,
-		260.0,
-		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
-		0.0,
-		true
-	)
+	_scatter_horizon_trees(horizon_pines, 86, 72.0, 115.0, 10.5, 15.5)
 
-	# 3) Dense 3D Grass Tufts (split into 4 quadrant MultiMesh batches for crisp mobile frustum culling)
+	# 4) Very dense 3D Grass Tufts around player (40-50m radius, 8-sector spatial culling for 50+ FPS!)
 	var grass_variants: Array[String] = ["Grass.glb", "Grass_2.glb", "Grass_Short.glb"]
-	_scatter_multimesh_quadrants("Grass", grass_variants, 720, 4.5, 68.0, 0.42, 0.80, 44.0)
+	_scatter_multimesh_sectors("Grass", grass_variants, 1400, 2.8, 50.0, 0.42, 0.84, 46.0)
 
-	# 4) Ferns & woodland ground plants
+	# 5) Ferns & woodland plants in 40-52m radius
 	var plant_variants: Array[String] = ["Plant_1.glb", "Plant_2.glb", "Plant_3.glb"]
-	_scatter_multimesh_quadrants("FernsAndPlants", plant_variants, 220, 7.0, 68.0, 0.58, 1.02, 54.0)
+	_scatter_multimesh_sectors("FernsAndPlants", plant_variants, 360, 4.2, 52.0, 0.56, 1.04, 52.0)
 
-	# 5) Bushes & berry bushes
+	# 6) Bushes & berry bushes
 	var bush_variants: Array[String] = ["Bush_1.glb", "Bush_2.glb", "BushBerries_1.glb"]
-	_scatter_multimesh_group(
-		"Bushes",
-		bush_variants,
-		120,
-		9.5,
-		70.0,
-		1.05,
-		1.80,
-		78.0,
-		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
-		0.0,
-		false
-	)
+	_scatter_multimesh_sectors("Bushes", bush_variants, 170, 6.5, 68.0, 1.02, 1.78, 74.0)
 
-	# 6) Mossy rocks & boulders
-	var rock_variants: Array[String] = ["Rock_1.glb", "Rock_3.glb", "Rock_Moss_1.glb", "Rock_Moss_3.glb"]
-	_scatter_multimesh_group(
-		"Rocks",
-		rock_variants,
-		80,
-		10.0,
-		72.0,
-		0.65,
-		2.35,
-		118.0,
-		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
-		0.0,
-		false
-	)
-
-	# 7) Tree stumps & mossy stumps
+	# 7) Tree stumps & mossy stumps (respect rock clearance)
 	var stump_variants: Array[String] = ["TreeStump.glb", "TreeStump_Moss.glb"]
-	_scatter_multimesh_group(
-		"Stumps",
-		stump_variants,
-		42,
-		10.5,
-		66.0,
-		0.68,
-		1.20,
-		84.0,
-		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
-		0.0,
-		false
-	)
+	_scatter_stumps(stump_variants, 52, 9.5, 66.0)
 
 
-func _scatter_multimesh_group(
-	group_name: String,
+func _scatter_rocks(filenames: Array[String], total_count: int, min_r: float, max_r: float) -> void:
+	var group_node := Node3D.new()
+	group_node.name = "Rocks"
+	add_child(group_node)
+
+	var variants: Array[Dictionary] = _load_mesh_variants(filenames, false)
+	var per_variant: Array[Array] = []
+	for _i in range(variants.size()):
+		per_variant.append([])
+
+	var placed := 0
+	var attempts := 0
+	while placed < total_count and attempts < total_count * 8:
+		attempts += 1
+		var ang: float = _rng.randf_range(0.0, TAU)
+		var rad: float = sqrt(_rng.randf_range(0.0, 1.0)) * (max_r - min_r) + min_r
+		var x: float = cos(ang) * rad
+		var z: float = sin(ang) * rad
+		if absf(x) > PLAY_BOUND - 2.0 or absf(z) > PLAY_BOUND - 2.0:
+			continue
+		var p := Vector2(x, z)
+		if p.distance_to(AIRLINER_POS) < 16.0 or p.distance_to(NOSE_POS) < 8.5 or p.distance_to(CAMP_POS) < 8.2:
+			continue
+
+		var is_boulder: bool = placed < 58
+		var target_h: float = _rng.randf_range(1.25, 2.35) if is_boulder else _rng.randf_range(0.32, 0.78)
+		var v_idx: int = _rng.randi_range(0, variants.size() - 1)
+		var vinfo: Dictionary = variants[v_idx]
+		var base_aabb: AABB = vinfo["aabb"] as AABB
+		var base_h: float = maxf(0.05, base_aabb.size.y)
+		var s: float = target_h / base_h
+		var horiz_rad: float = maxf(base_aabb.size.x, base_aabb.size.z) * s * 0.52
+
+		if is_boulder and not _is_clear_of_obstacles(p, horiz_rad + 1.4):
+			continue
+
+		var y: float = _sample_height(x, z) - base_aabb.position.y * s - (0.14 if is_boulder else 0.05)
+		var yaw: float = _rng.randf_range(0.0, TAU)
+		var basis := Basis.from_euler(Vector3(0.0, yaw, 0.0)).scaled(Vector3.ONE * s)
+		per_variant[v_idx].append(Transform3D(basis, Vector3(x, y, z)))
+
+		if is_boulder:
+			_register_obstacle(p, horiz_rad)
+			var cs := CollisionShape3D.new()
+			var sph := SphereShape3D.new()
+			sph.radius = maxf(0.65, horiz_rad * 0.82)
+			cs.shape = sph
+			cs.position = Vector3(x, y + target_h * 0.40, z)
+			_static_colliders.add_child(cs)
+		placed += 1
+
+	_build_multimesh_nodes(group_node, variants, per_variant, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 118.0)
+
+
+func _scatter_trees(
 	filenames: Array[String],
 	total_count: int,
 	min_r: float,
 	max_r: float,
 	min_height: float,
-	max_height: float,
-	vis_end: float,
-	shadow_mode: GeometryInstance3D.ShadowCastingSetting,
-	trunk_collider_radius: float,
-	allow_outside_bounds: bool
+	max_height: float
 ) -> void:
 	var group_node := Node3D.new()
-	group_node.name = group_name
+	group_node.name = "Trees"
 	add_child(group_node)
 
-	var variants: Array[Dictionary] = _load_mesh_variants(filenames)
+	var variants: Array[Dictionary] = _load_mesh_variants(filenames, true)
+	var per_variant: Array[Array] = []
+	for _i in range(variants.size()):
+		per_variant.append([])
+
+	var placed := 0
+	var attempts := 0
+	while placed < total_count and attempts < total_count * 12:
+		attempts += 1
+		var ang: float = _rng.randf_range(0.0, TAU)
+		var rad: float = sqrt(_rng.randf_range(0.0, 1.0)) * (max_r - min_r) + min_r
+		var x: float = cos(ang) * rad
+		var z: float = sin(ang) * rad
+		if absf(x) > PLAY_BOUND - 2.5 or absf(z) > PLAY_BOUND - 2.5:
+			continue
+		var p := Vector2(x, z)
+		# Strict rock/POI/camp clearance (2.6m buffer) + minimum tree-to-tree spacing (3.8m)
+		if not _is_clear_of_obstacles(p, 2.6):
+			continue
+		if not _is_clear_of_trees(p, 3.8):
+			continue
+
+		var v_idx: int = _rng.randi_range(0, variants.size() - 1)
+		var vinfo: Dictionary = variants[v_idx]
+		var vname: String = str(vinfo["name"])
+		var base_aabb: AABB = vinfo["aabb"] as AABB
+		var base_h: float = maxf(0.05, base_aabb.size.y)
+		var target_h: float = _rng.randf_range(min_height, max_height)
+		var s: float = target_h / base_h
+		var y: float = _sample_height(x, z) - base_aabb.position.y * s - 0.08
+		var yaw: float = _rng.randf_range(0.0, TAU)
+		var basis := Basis.from_euler(Vector3(0.0, yaw, 0.0)).scaled(Vector3.ONE * s)
+		per_variant[v_idx].append(Transform3D(basis, Vector3(x, y, z)))
+		_placed_tree_positions.append(p)
+		_register_obstacle(p, 0.95)
+
+		# Solid trunk collider on Layer 1 (wider radius prevents walking inside low needles)
+		var cs := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = 0.72
+		cyl.height = 5.5
+		cs.shape = cyl
+		cs.position = Vector3(x, y + 2.75, z)
+		_static_colliders.add_child(cs)
+
+		# Camera-only blocker on Layer 6 so TPS SpringArm3D pulls clear of low pine canopies
+		if "PineTree" in vname:
+			var cam_cs := CollisionShape3D.new()
+			var cam_sph := SphereShape3D.new()
+			cam_sph.radius = 1.85
+			cam_cs.shape = cam_sph
+			cam_cs.position = Vector3(x, y + 2.75, z)
+			_canopy_cam_blockers.add_child(cam_cs)
+
+		placed += 1
+
+	_build_multimesh_nodes(group_node, variants, per_variant, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, 155.0)
+
+
+func _scatter_horizon_trees(
+	filenames: Array[String],
+	total_count: int,
+	min_r: float,
+	max_r: float,
+	min_height: float,
+	max_height: float
+) -> void:
+	var group_node := Node3D.new()
+	group_node.name = "HorizonTrees"
+	add_child(group_node)
+
+	var variants: Array[Dictionary] = _load_mesh_variants(filenames, true)
+	var per_variant: Array[Array] = []
+	for _i in range(variants.size()):
+		per_variant.append([])
+
+	for _i in range(total_count):
+		var ang: float = _rng.randf_range(0.0, TAU)
+		var rad: float = sqrt(_rng.randf_range(0.0, 1.0)) * (max_r - min_r) + min_r
+		var x: float = cos(ang) * rad
+		var z: float = sin(ang) * rad
+		var v_idx: int = _rng.randi_range(0, variants.size() - 1)
+		var vinfo: Dictionary = variants[v_idx]
+		var base_aabb: AABB = vinfo["aabb"] as AABB
+		var base_h: float = maxf(0.05, base_aabb.size.y)
+		var s: float = _rng.randf_range(min_height, max_height) / base_h
+		var y: float = _sample_height(x, z) - base_aabb.position.y * s - 0.12
+		var yaw: float = _rng.randf_range(0.0, TAU)
+		var basis := Basis.from_euler(Vector3(0.0, yaw, 0.0)).scaled(Vector3.ONE * s)
+		per_variant[v_idx].append(Transform3D(basis, Vector3(x, y, z)))
+
+	_build_multimesh_nodes(group_node, variants, per_variant, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 260.0)
+
+
+func _scatter_stumps(filenames: Array[String], total_count: int, min_r: float, max_r: float) -> void:
+	var group_node := Node3D.new()
+	group_node.name = "Stumps"
+	add_child(group_node)
+
+	var variants: Array[Dictionary] = _load_mesh_variants(filenames, true)
 	var per_variant: Array[Array] = []
 	for _i in range(variants.size()):
 		per_variant.append([])
@@ -702,36 +874,26 @@ func _scatter_multimesh_group(
 		var rad: float = sqrt(_rng.randf_range(0.0, 1.0)) * (max_r - min_r) + min_r
 		var x: float = cos(ang) * rad
 		var z: float = sin(ang) * rad
-		if not allow_outside_bounds and (absf(x) > PLAY_BOUND - 2.0 or absf(z) > PLAY_BOUND - 2.0):
+		var p := Vector2(x, z)
+		if absf(x) > PLAY_BOUND - 2.0 or absf(z) > PLAY_BOUND - 2.0:
 			continue
-		if not allow_outside_bounds and not _is_clear_spot(x, z, min_r):
+		if not _is_clear_of_obstacles(p, 1.4):
 			continue
-
 		var v_idx: int = _rng.randi_range(0, variants.size() - 1)
 		var vinfo: Dictionary = variants[v_idx]
 		var base_aabb: AABB = vinfo["aabb"] as AABB
 		var base_h: float = maxf(0.05, base_aabb.size.y)
-		var target_h: float = _rng.randf_range(min_height, max_height)
-		var s: float = target_h / base_h
+		var s: float = _rng.randf_range(0.68, 1.22) / base_h
 		var y: float = _sample_height(x, z) - base_aabb.position.y * s - 0.06
 		var yaw: float = _rng.randf_range(0.0, TAU)
 		var basis := Basis.from_euler(Vector3(0.0, yaw, 0.0)).scaled(Vector3.ONE * s)
 		per_variant[v_idx].append(Transform3D(basis, Vector3(x, y, z)))
-
-		if trunk_collider_radius > 0.0:
-			var cs := CollisionShape3D.new()
-			var cyl := CylinderShape3D.new()
-			cyl.radius = trunk_collider_radius
-			cyl.height = 5.5
-			cs.shape = cyl
-			cs.position = Vector3(x, y + 2.75, z)
-			_static_colliders.add_child(cs)
 		placed += 1
 
-	_build_multimesh_nodes(group_node, variants, per_variant, shadow_mode, vis_end)
+	_build_multimesh_nodes(group_node, variants, per_variant, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 84.0)
 
 
-func _scatter_multimesh_quadrants(
+func _scatter_multimesh_sectors(
 	group_name: String,
 	filenames: Array[String],
 	total_count: int,
@@ -745,14 +907,15 @@ func _scatter_multimesh_quadrants(
 	group_node.name = group_name
 	add_child(group_node)
 
-	var variants: Array[Dictionary] = _load_mesh_variants(filenames)
-	# 4 quadrants x N variants so mobile frustum culling drops ~75% of ground flora instantly
-	var quads: Array[Array] = []
-	for _q in range(4):
+	var variants: Array[Dictionary] = _load_mesh_variants(filenames, false)
+	# 8 radial pie sectors around origin for tight mobile frustum culling
+	var sector_count := 8
+	var sectors: Array[Array] = []
+	for _s in range(sector_count):
 		var arr: Array[Array] = []
 		for _v in range(variants.size()):
 			arr.append([])
-		quads.append(arr)
+		sectors.append(arr)
 
 	var placed := 0
 	var attempts := 0
@@ -764,12 +927,14 @@ func _scatter_multimesh_quadrants(
 		var z: float = sin(ang) * rad
 		if absf(x) > PLAY_BOUND - 2.0 or absf(z) > PLAY_BOUND - 2.0:
 			continue
-		if Vector2(x, z).distance_to(CAMP_POS) < 3.6:
+		var p := Vector2(x, z)
+		# Allow grass/ferns right around camp & airliner perimeter, keep bonfire & fuselage core clear
+		if p.distance_to(CAMP_POS) < 2.6:
 			continue
-		if Vector2(x, z).distance_to(AIRLINER_POS) < 7.5:
+		if p.distance_to(AIRLINER_POS) < 5.6:
 			continue
 
-		var q_idx: int = (1 if x >= 0.0 else 0) + (2 if z >= 0.0 else 0)
+		var s_idx: int = clampi(int(ang / TAU * float(sector_count)), 0, sector_count - 1)
 		var v_idx: int = _rng.randi_range(0, variants.size() - 1)
 		var vinfo: Dictionary = variants[v_idx]
 		var base_aabb: AABB = vinfo["aabb"] as AABB
@@ -778,26 +943,32 @@ func _scatter_multimesh_quadrants(
 		var y: float = _sample_height(x, z) - base_aabb.position.y * s - 0.04
 		var yaw: float = _rng.randf_range(0.0, TAU)
 		var basis := Basis.from_euler(Vector3(0.0, yaw, 0.0)).scaled(Vector3.ONE * s)
-		quads[q_idx][v_idx].append(Transform3D(basis, Vector3(x, y, z)))
+		sectors[s_idx][v_idx].append(Transform3D(basis, Vector3(x, y, z)))
 		placed += 1
 
-	for q_idx in range(4):
-		var qnode := Node3D.new()
-		qnode.name = "Q%d" % q_idx
-		group_node.add_child(qnode)
+	for s_idx in range(sector_count):
+		var snode := Node3D.new()
+		snode.name = "S%d" % s_idx
+		group_node.add_child(snode)
 		_build_multimesh_nodes(
-			qnode,
+			snode,
 			variants,
-			quads[q_idx],
+			sectors[s_idx],
 			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
 			vis_end
 		)
 
 
-func _load_mesh_variants(filenames: Array[String]) -> Array[Dictionary]:
+func _load_mesh_variants(filenames: Array[String], apply_bark_tex: bool) -> Array[Dictionary]:
 	var variants: Array[Dictionary] = []
 	for fn in filenames:
-		var entries: Array[Dictionary] = GlbMeshUtils.extract_all_mesh_instances(NATURE_DIR + fn, 0.88, 0.14)
+		var entries: Array[Dictionary] = GlbMeshUtils.extract_all_mesh_instances(
+			NATURE_DIR + fn,
+			0.88,
+			0.14,
+			_bark_diff if apply_bark_tex else null,
+			_bark_norm if apply_bark_tex else null
+		)
 		if entries.is_empty():
 			continue
 		variants.append({
@@ -856,4 +1027,4 @@ func _spawn_player_and_hud() -> void:
 	add_child(_hud)
 	_hud.bind_player(_player, AIRLINER_POS, CAMP_POS)
 	_hud.lighting_mood_cycle_requested.connect(_cycle_mood)
-	_hud.show_toast("Faz 1.5 Görsel Polish: Gündüz / Gün Batımı / Gece + Minimap aktif.")
+	_hud.show_toast("v0.1.6-tps-polish: İnsan oranlı Adventurer, triplanar zemin/kabuk ve sık çim aktif.")

@@ -1,8 +1,8 @@
 class_name PlayerController
 extends CharacterBody3D
-## Playable CharacterBody3D controller using human-proportioned Quaternius survivor
-## (Characters_Matt.glb, 20 animations), FPS/TPS camera toggle, stamina, flashlight,
-## night rim fill light, and separate swing/interact triggers.
+## Playable CharacterBody3D controller using human-proportioned Quaternius Adventurer.glb
+## (CC0, 6,808 tris, 4 clean skinned meshes, ZERO stray weapon nodes, 24 animations),
+## FPS/TPS camera toggle, stamina, flashlight, night fill light, and separate swing/interact.
 
 signal stamina_changed(current: float, max_val: float, exhausted: bool)
 signal flashlight_changed(enabled: bool)
@@ -17,8 +17,8 @@ const JUMP_VELOCITY := 5.2
 const GROUND_ACCEL := 14.0
 const AIR_ACCEL := 4.0
 
-const STAND_HEIGHT := 1.78
-const CROUCH_HEIGHT := 1.18
+const STAND_HEIGHT := 1.82
+const CROUCH_HEIGHT := 1.20
 const CAPSULE_RADIUS := 0.36
 
 const MAX_STAMINA := 100.0
@@ -30,8 +30,7 @@ const STAMINA_REGEN_DELAY := 0.85
 const MOUSE_SENSITIVITY := 0.0024
 const TOUCH_SENSITIVITY := 0.0052
 
-const CHARACTER_GLB_PATH := "res://assets/models/characters/quaternius_zombie_apocalypse_kit/Characters_Matt.glb"
-const AXE_GLB_PATH := "res://assets/models/weapons_loot/quaternius_survival/Axe.glb"
+const CHARACTER_GLB_PATH := "res://assets/models/characters/quaternius_modular_men/Adventurer.glb"
 
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 var _collider: CollisionShape3D
@@ -43,13 +42,13 @@ var _tps_anim: AnimationPlayer
 var _tps_night_fill: OmniLight3D
 var _anim_map: Dictionary = {}
 var _current_anim: String = ""
-var _slash_timer: float = 0.0
+var _action_anim_timer: float = 0.0
 
 var _mobile_move := Vector2.ZERO
 var _sprint_toggled: bool = false
 var _is_crouching: bool = false
 var _flashlight_on: bool = false
-var _is_night: bool = false
+var _lighting_mood: int = 0  # 0=Day, 1=Sunset, 2=Night
 var _jump_queued: bool = false
 var _stamina: float = MAX_STAMINA
 var _exhausted: bool = false
@@ -61,7 +60,7 @@ var _prompt_timer: float = 0.0
 
 func _ready() -> void:
 	collision_layer = 2
-	collision_mask = 1 | 32
+	collision_mask = 1  # World solids only (Layer 6 pine canopy blockers are strictly for SpringArm3D)
 	floor_snap_length = 0.25
 
 	_setup_collision()
@@ -89,7 +88,7 @@ func _setup_collision() -> void:
 	_ceiling_ray.name = "CeilingRay"
 	_ceiling_ray.position = Vector3(0.0, CROUCH_HEIGHT - 0.1, 0.0)
 	_ceiling_ray.target_position = Vector3(0.0, (STAND_HEIGHT - CROUCH_HEIGHT) + 0.18, 0.0)
-	_ceiling_ray.collision_mask = 1 | 32
+	_ceiling_ray.collision_mask = 1
 	add_child(_ceiling_ray)
 
 
@@ -102,10 +101,10 @@ func _setup_tps_visual() -> void:
 	if char_model == null:
 		return
 
-	# Human-proportioned Quaternius survivor (faces +Z -> rotate 180 deg so back faces TPS camera)
+	# Clean human-proportioned Quaternius Adventurer (1.82m tall, faces +Z -> rotate 180 deg so back faces TPS camera)
 	GlbMeshUtils.normalize_height(char_model, STAND_HEIGHT, true)
 	char_model.rotation_degrees = Vector3(0.0, 180.0, 0.0)
-	GlbMeshUtils.apply_stylized_matte_pass(char_model, 0.84, 0.10, 0.16)
+	GlbMeshUtils.apply_stylized_matte_pass(char_model, 0.84, 0.08, 0.14)
 	GlbMeshUtils.set_render_layers_recursive(
 		char_model,
 		1,
@@ -113,26 +112,12 @@ func _setup_tps_visual() -> void:
 	)
 	_tps_visual.add_child(char_model)
 
-	# Stylized Layer 1 axe prop at right hip/hand position in TPS mode
-	var tps_axe: Node3D = GlbMeshUtils.load_scene(AXE_GLB_PATH)
-	if tps_axe != null:
-		GlbMeshUtils.normalize_height(tps_axe, 0.62, false)
-		tps_axe.position = Vector3(0.38, 0.94, -0.22)
-		tps_axe.rotation_degrees = Vector3(-28.0, -48.0, 12.0)
-		GlbMeshUtils.apply_stylized_matte_pass(tps_axe, 0.78, 0.28, 0.24)
-		GlbMeshUtils.set_render_layers_recursive(
-			tps_axe,
-			1,
-			GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		)
-		_tps_visual.add_child(tps_axe)
-
 	# Subtle moonlit fill light so TPS character stays readable at night without disappearing
 	_tps_night_fill = OmniLight3D.new()
 	_tps_night_fill.name = "TpsNightFill"
 	_tps_night_fill.position = Vector3(0.0, 1.55, 1.05)
 	_tps_night_fill.light_color = Color(0.62, 0.76, 1.0)
-	_tps_night_fill.light_energy = 0.55
+	_tps_night_fill.light_energy = 0.56
 	_tps_night_fill.omni_range = 3.8
 	_tps_night_fill.omni_attenuation = 1.6
 	_tps_night_fill.shadow_enabled = false
@@ -142,16 +127,14 @@ func _setup_tps_visual() -> void:
 	_tps_anim = GlbMeshUtils.find_animation_player(char_model)
 	if _tps_anim != null:
 		var available: PackedStringArray = _tps_anim.get_animation_list()
-		_anim_map["idle"] = _find_best_anim(available, ["Idle", "idle"])
-		_anim_map["walk"] = _find_best_anim(available, ["Walk", "walk"])
-		_anim_map["sprint"] = _find_best_anim(available, ["Run", "run", "sprint", "Walk"])
-		_anim_map["jump"] = _find_best_anim(available, ["Jump", "Jump_Idle", "jump"])
-		_anim_map["crouch"] = _find_best_anim(available, ["Duck", "crouch", "Idle"])
-		_anim_map["slash"] = _find_best_anim(available, ["Slash", "Stab", "Punch"])
+		_anim_map["idle"] = _find_best_anim(available, ["CharacterArmature|Idle_Neutral", "CharacterArmature|Idle", "Idle"])
+		_anim_map["walk"] = _find_best_anim(available, ["CharacterArmature|Walk", "Walk"])
+		_anim_map["sprint"] = _find_best_anim(available, ["CharacterArmature|Run", "Run", "Walk"])
+		_anim_map["slash"] = _find_best_anim(available, ["CharacterArmature|Sword_Slash", "CharacterArmature|Punch_Right", "Slash"])
+		_anim_map["interact"] = _find_best_anim(available, ["CharacterArmature|Interact", "Interact"])
 		_set_anim_loop(_anim_map.get("idle", ""))
 		_set_anim_loop(_anim_map.get("walk", ""))
 		_set_anim_loop(_anim_map.get("sprint", ""))
-		_set_anim_loop(_anim_map.get("crouch", ""))
 		_play_anim("idle")
 
 
@@ -249,8 +232,13 @@ func _physics_process(delta: float) -> void:
 	if _camera_rig != null:
 		_camera_rig.update_procedural_motion(delta, speed_ratio, is_on_floor(), _is_crouching)
 
-	if _slash_timer > 0.0:
-		_slash_timer = maxf(0.0, _slash_timer - delta)
+	# Smooth clean upright crouch scaling (no distorted Roll or broken bone stretch)
+	if _tps_visual != null:
+		var target_sy: float = 0.80 if _is_crouching else 1.0
+		_tps_visual.scale.y = lerpf(_tps_visual.scale.y, target_sy, clampf(delta * 12.0, 0.0, 1.0))
+
+	if _action_anim_timer > 0.0:
+		_action_anim_timer = maxf(0.0, _action_anim_timer - delta)
 
 	_update_tps_animation(horiz_speed, can_sprint)
 	_update_stance_label(horiz_speed, can_sprint)
@@ -298,19 +286,19 @@ func toggle_flashlight() -> void:
 	flashlight_changed.emit(_flashlight_on)
 
 
-func set_night_mode(is_night: bool) -> void:
-	_is_night = is_night
+func set_lighting_mood(mood: int) -> void:
+	_lighting_mood = mood
 	if _camera_rig != null:
-		_camera_rig.set_night_mode(is_night)
+		_camera_rig.set_lighting_mood(mood)
 	_update_tps_night_fill()
 
 
 func trigger_axe_swing() -> void:
 	if _camera_rig != null:
 		_camera_rig.trigger_axe_swing()
-	if _tps_visual != null and _tps_visual.visible and _slash_timer <= 0.0:
-		_slash_timer = 0.45
-		_play_anim("slash")
+	if _tps_visual != null and _tps_visual.visible and _action_anim_timer <= 0.0:
+		_action_anim_timer = 0.50
+		_play_anim("slash", 1.15)
 
 
 func trigger_interact() -> void:
@@ -318,6 +306,9 @@ func trigger_interact() -> void:
 		return
 	var target: Node = _camera_rig.get_interact_target()
 	if target != null and target.has_method("interact"):
+		if _tps_visual != null and _tps_visual.visible and _action_anim_timer <= 0.0:
+			_action_anim_timer = 0.45
+			_play_anim("interact", 1.1)
 		var msg: Variant = target.call("interact", self)
 		if typeof(msg) == TYPE_STRING and not str(msg).is_empty():
 			status_message.emit(str(msg))
@@ -362,7 +353,7 @@ func _on_camera_mode_changed(mode: int) -> void:
 
 func _update_tps_night_fill() -> void:
 	if _tps_night_fill != null:
-		_tps_night_fill.visible = _is_night and (GameConfig.camera_mode == GameConfig.CameraMode.TPS)
+		_tps_night_fill.visible = (_lighting_mood == 2) and (GameConfig.camera_mode == GameConfig.CameraMode.TPS)
 
 
 func _refresh_interact_prompt() -> void:
@@ -399,18 +390,17 @@ func _update_stance_label(horiz_speed: float, is_sprinting: bool) -> void:
 func _update_tps_animation(horiz_speed: float, is_sprinting: bool) -> void:
 	if _tps_anim == null or _tps_visual == null or not _tps_visual.visible:
 		return
-	if _slash_timer > 0.0:
+	if _action_anim_timer > 0.0:
 		return
 	if not is_on_floor():
-		_play_anim("jump")
-	elif _is_crouching:
-		_play_anim("crouch")
+		# Keep clean upright pose in mid-air without deformed Roll/Stretch
+		_play_anim("walk" if horiz_speed > 0.35 else "idle", 0.35)
 	elif is_sprinting:
-		_play_anim("sprint")
+		_play_anim("sprint", 1.0)
 	elif horiz_speed > 0.35:
-		_play_anim("walk")
+		_play_anim("walk", 0.72 if _is_crouching else 1.0)
 	else:
-		_play_anim("idle")
+		_play_anim("idle", 1.0)
 
 
 func _find_best_anim(available: PackedStringArray, candidates: Array[String]) -> String:
@@ -433,9 +423,10 @@ func _set_anim_loop(anim_name: String) -> void:
 		anim.loop_mode = Animation.LOOP_LINEAR
 
 
-func _play_anim(key: String) -> void:
+func _play_anim(key: String, speed: float = 1.0) -> void:
 	if _tps_anim == null:
 		return
+	_tps_anim.speed_scale = speed
 	var target: String = str(_anim_map.get(key, ""))
 	if target.is_empty() or target == _current_anim:
 		return
