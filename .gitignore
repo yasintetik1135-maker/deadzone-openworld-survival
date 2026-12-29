@@ -1,0 +1,45 @@
+# Godot 4 cache & local editor files
+.godot/
+.import/
+export_credentials.cfg
+*.translation
+.mono/
+data_*/
+
+# Secrets & API tokens (Sketchfab / Poly Pizza / etc.)
+.env
+.env.*
+*.token
+*api_key*
+sketchfab_token*
+polypizza_token*
+secrets/
+
+# Android signing & compiled outputs
+*.keystore
+*.jks
+*.p12
+*.apk
+*.aab
+*.pck
+build/
+android/build/
+
+# Temporary downloads & heavy raw archives (keep repo lean)
+_downloads/
+_raw_assets/
+tmp/
+*.zip
+*.rar
+*.7z
+*.tar.gz
+*.blend1
+*.fbx.tmp
+
+# Python / OS / IDE clutter
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
