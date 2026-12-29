@@ -5,7 +5,8 @@ extends Node3D
 
 const STANDING_EYE_HEIGHT := 1.60
 const CROUCH_EYE_HEIGHT := 1.04
-const CROUCH_TPS_EYE_HEIGHT := 1.52
+const CROUCH_TPS_EYE_HEIGHT := 1.40
+const TPS_SHOULDER_OFFSET := Vector3(0.44, 0.28, 0.0)
 
 const FPS_MIN_PITCH_RAD := deg_to_rad(-78.0)
 const FPS_MAX_PITCH_RAD := deg_to_rad(78.0)
@@ -32,8 +33,8 @@ var _vm_viewport: SubViewport
 var _vm_camera: Camera3D
 var _vm_env: Environment
 var _vm_root: Node3D
-var _axe_pivot: Node3D
-var _flashlight_pivot: Node3D
+var _right_shoulder_pivot: Node3D
+var _left_shoulder_pivot: Node3D
 var _torch_lens_mat: StandardMaterial3D
 
 var _current_mode: int = GameConfig.CameraMode.FPS
@@ -41,13 +42,13 @@ var _lighting_mood: int = 0  # 0=Day, 1=Sunset, 2=Night
 var _pitch_rad: float = 0.0
 var _bob_phase: float = 0.0
 var _swing_timer: float = 0.0
-var _swing_duration: float = 0.38
+var _swing_duration: float = 0.36
 var _flashlight_on: bool = false
 
-var _axe_rest_pos := Vector3(0.35, -0.21, -0.58)
-var _axe_rest_rot := Vector3(deg_to_rad(-10.0), deg_to_rad(-12.0), deg_to_rad(8.0))
-var _flash_rest_pos := Vector3(-0.35, -0.24, -0.56)
-var _flash_rest_rot := Vector3(deg_to_rad(-4.0), deg_to_rad(10.0), deg_to_rad(-3.0))
+var _right_sh_rest_pos := Vector3(0.42, -0.44, -0.04)
+var _right_sh_rest_rot := Vector3(deg_to_rad(22.0), deg_to_rad(12.0), deg_to_rad(-8.0))
+var _left_sh_rest_pos := Vector3(-0.42, -0.44, -0.04)
+var _left_sh_rest_rot := Vector3(deg_to_rad(20.0), deg_to_rad(-11.0), deg_to_rad(6.0))
 
 
 func _ready() -> void:
@@ -63,15 +64,42 @@ func _process(_delta: float) -> void:
 		_vm_camera.global_transform = _main_camera.global_transform
 	if _vm_root != null and _main_camera != null:
 		_vm_root.global_transform = _main_camera.global_transform
-	# Prevent TPS camera from dipping down into grass blades when crouching or looking up
-	if _current_mode == GameConfig.CameraMode.TPS and _main_camera != null:
-		var owner_body: Node3D = get_parent() as Node3D
+
+	if _current_mode == GameConfig.CameraMode.TPS and _main_camera != null and _head_pivot != null and _spring_arm != null:
+		var owner_body: CollisionObject3D = get_parent() as CollisionObject3D
+		var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+		var exclude: Array[RID] = []
 		if owner_body != null:
-			var min_cam_y: float = owner_body.global_position.y + 0.92
+			exclude.append(owner_body.get_rid())
+
+		# Prevent SpringArm3D origin from poking inside airliner fuselage/wings
+		if space != null:
+			var from_pos: Vector3 = _head_pivot.global_position
+			var to_pos: Vector3 = _head_pivot.to_global(TPS_SHOULDER_OFFSET)
+			var sh_query := PhysicsRayQueryParameters3D.create(from_pos, to_pos, 1 | 32, exclude)
+			var sh_hit: Dictionary = space.intersect_ray(sh_query)
+			if not sh_hit.is_empty():
+				var hit_pos: Vector3 = sh_hit["position"] as Vector3
+				var frac: float = clampf(from_pos.distance_to(hit_pos) / maxf(0.001, from_pos.distance_to(to_pos)), 0.0, 1.0)
+				var pulled: Vector3 = TPS_SHOULDER_OFFSET * (frac * 0.80)
+				_spring_arm.position = Vector3(pulled.x, maxf(0.12, pulled.y), pulled.z)
+			else:
+				_spring_arm.position = TPS_SHOULDER_OFFSET
+
+		# Prevent TPS camera from dipping down into grass blades unless blocked by overhead wing/roof
+		if owner_body != null:
+			var min_cam_y: float = owner_body.global_position.y + 1.05
 			if _main_camera.global_position.y < min_cam_y:
 				var gp: Vector3 = _main_camera.global_position
-				gp.y = min_cam_y
-				_main_camera.global_position = gp
+				var allow_lift := true
+				if space != null:
+					var up_query := PhysicsRayQueryParameters3D.create(gp, gp + Vector3(0.0, 0.35, 0.0), 1 | 32, exclude)
+					var up_hit: Dictionary = space.intersect_ray(up_query)
+					if not up_hit.is_empty():
+						allow_lift = false
+				if allow_lift:
+					gp.y = min_cam_y
+					_main_camera.global_position = gp
 
 
 func _build_rig() -> void:
@@ -91,10 +119,13 @@ func _build_rig() -> void:
 
 	_spring_arm = SpringArm3D.new()
 	_spring_arm.name = "SpringArm"
-	_spring_arm.position = Vector3(0.48, 0.36, 0.0)
+	_spring_arm.position = TPS_SHOULDER_OFFSET
+	var arm_sphere := SphereShape3D.new()
+	arm_sphere.radius = 0.24
+	_spring_arm.shape = arm_sphere
 	_spring_arm.spring_length = 3.10
-	_spring_arm.margin = 0.32
-	# Collide with Layer 1 world solids AND Layer 6 canopy camera blockers
+	_spring_arm.margin = 0.08
+	# Collide with Layer 1 world solids AND Layer 6 canopy/airliner camera blockers
 	_spring_arm.collision_mask = 1 | 32
 	var owner_body: CollisionObject3D = get_parent() as CollisionObject3D
 	if owner_body != null:
@@ -191,119 +222,139 @@ func _build_viewmodel_layer() -> void:
 
 
 func _build_axe_viewmodel() -> void:
-	_axe_pivot = Node3D.new()
-	_axe_pivot.name = "AxePivot"
-	_axe_pivot.position = _axe_rest_pos
-	_axe_pivot.rotation = _axe_rest_rot
-	_vm_root.add_child(_axe_pivot)
+	_right_shoulder_pivot = Node3D.new()
+	_right_shoulder_pivot.name = "RightShoulderPivot"
+	_right_shoulder_pivot.position = _right_sh_rest_pos
+	_right_shoulder_pivot.rotation = _right_sh_rest_rot
+	_vm_root.add_child(_right_shoulder_pivot)
 
+	var tool_socket: Node3D = _build_fps_arm_chain(_right_shoulder_pivot, true)
 	var axe_scene: Node3D = GlbMeshUtils.load_scene(AXE_GLB_PATH)
 	if axe_scene != null:
 		GlbMeshUtils.normalize_height(axe_scene, 0.60, false)
-		axe_scene.position = Vector3(0.0, -0.05, 0.0)
-		axe_scene.rotation_degrees = Vector3(-6.0, -48.0, 5.0)
+		axe_scene.position = Vector3(0.0, -0.04, 0.0)
+		axe_scene.rotation_degrees = Vector3(-28.0, -56.0, 12.0)
 		_style_axe_materials(axe_scene)
-		GlbMeshUtils.set_render_layers_recursive(
-			axe_scene,
-			VIEWMODEL_LAYER,
-			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		)
-		_axe_pivot.add_child(axe_scene)
+		tool_socket.add_child(axe_scene)
 
-	_attach_sculpted_survivor_hand(_axe_pivot, true)
+	GlbMeshUtils.set_render_layers_recursive(
+		_right_shoulder_pivot,
+		VIEWMODEL_LAYER,
+		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	)
 
 
 func _build_flashlight_viewmodel() -> void:
-	_flashlight_pivot = Node3D.new()
-	_flashlight_pivot.name = "FlashlightPivot"
-	_flashlight_pivot.position = _flash_rest_pos
-	_flashlight_pivot.rotation = _flash_rest_rot
-	_vm_root.add_child(_flashlight_pivot)
+	_left_shoulder_pivot = Node3D.new()
+	_left_shoulder_pivot.name = "LeftShoulderPivot"
+	_left_shoulder_pivot.position = _left_sh_rest_pos
+	_left_shoulder_pivot.rotation = _left_sh_rest_rot
+	_vm_root.add_child(_left_shoulder_pivot)
 
+	var tool_socket: Node3D = _build_fps_arm_chain(_left_shoulder_pivot, false)
+	tool_socket.rotation_degrees = Vector3(-24.0, 10.0, -6.0)
 	var flash_scene: Node3D = GlbMeshUtils.load_scene(TORCH_GLB_PATH)
 	if flash_scene != null:
 		GlbMeshUtils.normalize_max_extent(flash_scene, 0.25, false)
 		var rot_basis: Basis = Basis.from_euler(Vector3(deg_to_rad(-90.0), 0.0, 0.0)) * Basis.from_euler(Vector3(0.0, PI, 0.0))
 		flash_scene.transform = Transform3D(rot_basis, Vector3.ZERO).scaled_local(flash_scene.scale)
 		_style_torch_materials(flash_scene)
-		GlbMeshUtils.set_render_layers_recursive(
-			flash_scene,
-			VIEWMODEL_LAYER,
-			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		)
-		_flashlight_pivot.add_child(flash_scene)
-
-	_attach_sculpted_survivor_hand(_flashlight_pivot, false)
-
-
-func _attach_sculpted_survivor_hand(parent_node: Node3D, is_right: bool) -> void:
-	var sign_x: float = 1.0 if is_right else -1.0
-
-	# Matched directly to TPS Adventurer.glb warm-tan bare arms (no long detached sleeve pipe)
-	var skin_mat := StandardMaterial3D.new()
-	skin_mat.albedo_color = Color(0.76, 0.58, 0.44)
-	skin_mat.roughness = 0.86
-	skin_mat.metallic_specular = 0.08
-
-	var hand_root := Node3D.new()
-	hand_root.name = "RightSurvivorHand" if is_right else "LeftSurvivorHand"
-	hand_root.position = Vector3(0.0, 0.015, 0.012) if is_right else Vector3(0.0, -0.018, 0.045)
-	parent_node.add_child(hand_root)
-
-	# Compact rounded palm wrapping handle
-	var palm_mesh := BoxMesh.new()
-	palm_mesh.size = Vector3(0.062, 0.056, 0.068)
-	var palm := MeshInstance3D.new()
-	palm.mesh = palm_mesh
-	palm.material_override = skin_mat
-	palm.position = Vector3(sign_x * 0.010, -0.008, 0.010)
-	hand_root.add_child(palm)
-
-	# Sleek capsule curled fingers hugging opposite side of grip
-	var fingers_mesh := CapsuleMesh.new()
-	fingers_mesh.radius = 0.018
-	fingers_mesh.height = 0.066
-	fingers_mesh.radial_segments = 8
-	fingers_mesh.rings = 2
-	var fingers := MeshInstance3D.new()
-	fingers.mesh = fingers_mesh
-	fingers.material_override = skin_mat
-	fingers.position = Vector3(-sign_x * 0.022, -0.006, -0.012)
-	fingers.rotation_degrees = Vector3(0.0, sign_x * 16.0, sign_x * 10.0)
-	hand_root.add_child(fingers)
-
-	# Natural capsule thumb resting upward along handle/switch
-	var thumb_mesh := CapsuleMesh.new()
-	thumb_mesh.radius = 0.013
-	thumb_mesh.height = 0.054
-	thumb_mesh.radial_segments = 8
-	thumb_mesh.rings = 2
-	var thumb := MeshInstance3D.new()
-	thumb.mesh = thumb_mesh
-	thumb.material_override = skin_mat
-	thumb.position = Vector3(sign_x * 0.018, 0.024, -0.014)
-	thumb.rotation_degrees = Vector3(76.0, -sign_x * 20.0, 0.0)
-	hand_root.add_child(thumb)
-
-	# Single continuous bare wrist/forearm stub overlapping cleanly inside palm (no gap, never clips near plane)
-	var forearm_mesh := CapsuleMesh.new()
-	forearm_mesh.radius = 0.029
-	forearm_mesh.height = 0.145
-	forearm_mesh.radial_segments = 8
-	forearm_mesh.rings = 2
-	var forearm_stub := MeshInstance3D.new()
-	forearm_stub.name = "ForearmStub"
-	forearm_stub.mesh = forearm_mesh
-	forearm_stub.material_override = skin_mat
-	forearm_stub.position = Vector3(sign_x * 0.022, -0.032, 0.062)
-	forearm_stub.rotation_degrees = Vector3(68.0, sign_x * 14.0, -sign_x * 8.0)
-	hand_root.add_child(forearm_stub)
+		tool_socket.add_child(flash_scene)
 
 	GlbMeshUtils.set_render_layers_recursive(
-		hand_root,
+		_left_shoulder_pivot,
 		VIEWMODEL_LAYER,
 		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)
+
+
+func _build_fps_arm_chain(shoulder_pivot: Node3D, is_right: bool) -> Node3D:
+	var sign_x: float = 1.0 if is_right else -1.0
+
+	# Matched directly to TPS Adventurer.glb warm-tan bare arms (no dark sleeve/cuff)
+	var skin_mat := StandardMaterial3D.new()
+	skin_mat.albedo_color = Color(0.76, 0.58, 0.44)
+	skin_mat.roughness = 0.86
+	skin_mat.metallic_specular = 0.06
+
+	# Unbroken tapered forearm extending from behind/below camera edge (z=+0.12) to wrist (z=-0.56)
+	var forearm_cyl := CylinderMesh.new()
+	forearm_cyl.top_radius = 0.032
+	forearm_cyl.bottom_radius = 0.044
+	forearm_cyl.height = 0.68
+	forearm_cyl.radial_segments = 10
+	forearm_cyl.rings = 2
+	var forearm_mesh := MeshInstance3D.new()
+	forearm_mesh.name = "ForearmMesh"
+	forearm_mesh.mesh = forearm_cyl
+	forearm_mesh.material_override = skin_mat
+	forearm_mesh.position = Vector3(0.0, 0.0, -0.22)
+	forearm_mesh.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	shoulder_pivot.add_child(forearm_mesh)
+
+	# Wrist/Hand mesh anchored literally at the distal tip (+Y=0.34) of ForearmMesh; +90 X restores -Z forward
+	var wrist_hand := Node3D.new()
+	wrist_hand.name = "WristHandMesh"
+	wrist_hand.position = Vector3(0.0, 0.34, 0.0)
+	wrist_hand.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	forearm_mesh.add_child(wrist_hand)
+
+	var wrist_sphere := SphereMesh.new()
+	wrist_sphere.radius = 0.032
+	wrist_sphere.radial_segments = 10
+	wrist_sphere.rings = 6
+	var wrist_joint := MeshInstance3D.new()
+	wrist_joint.name = "WristJoint"
+	wrist_joint.mesh = wrist_sphere
+	wrist_joint.material_override = skin_mat
+	wrist_hand.add_child(wrist_joint)
+
+	var palm_cap := CapsuleMesh.new()
+	palm_cap.radius = 0.028
+	palm_cap.height = 0.072
+	palm_cap.radial_segments = 10
+	palm_cap.rings = 4
+	var palm := MeshInstance3D.new()
+	palm.name = "PalmMesh"
+	palm.mesh = palm_cap
+	palm.material_override = skin_mat
+	palm.position = Vector3(sign_x * 0.006, -0.004, -0.036)
+	palm.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	palm.scale = Vector3(1.18, 0.84, 1.15)
+	wrist_hand.add_child(palm)
+
+	var fingers_cap := CapsuleMesh.new()
+	fingers_cap.radius = 0.017
+	fingers_cap.height = 0.064
+	fingers_cap.radial_segments = 8
+	fingers_cap.rings = 2
+	var fingers := MeshInstance3D.new()
+	fingers.name = "FingersMesh"
+	fingers.mesh = fingers_cap
+	fingers.material_override = skin_mat
+	fingers.position = Vector3(-sign_x * 0.022, -0.006, -0.056)
+	fingers.rotation_degrees = Vector3(0.0, sign_x * 16.0, sign_x * 10.0)
+	wrist_hand.add_child(fingers)
+
+	var thumb_cap := CapsuleMesh.new()
+	thumb_cap.radius = 0.013
+	thumb_cap.height = 0.052
+	thumb_cap.radial_segments = 8
+	thumb_cap.rings = 2
+	var thumb := MeshInstance3D.new()
+	thumb.name = "ThumbMesh"
+	thumb.mesh = thumb_cap
+	thumb.material_override = skin_mat
+	thumb.position = Vector3(sign_x * 0.018, 0.022, -0.048)
+	thumb.rotation_degrees = Vector3(76.0, -sign_x * 20.0, 0.0)
+	wrist_hand.add_child(thumb)
+
+	var tool_socket := Node3D.new()
+	tool_socket.name = "ToolSocket"
+	tool_socket.position = Vector3(0.0, 0.0, -0.045)
+	wrist_hand.add_child(tool_socket)
+
+	return tool_socket
 
 
 func _style_axe_materials(node: Node) -> void:
@@ -384,12 +435,12 @@ func _clamp_pitch(pitch_val: float) -> float:
 func reset_viewmodel_poses() -> void:
 	_swing_timer = 0.0
 	_bob_phase = 0.0
-	if _axe_pivot != null:
-		_axe_pivot.position = _axe_rest_pos
-		_axe_pivot.rotation = _axe_rest_rot
-	if _flashlight_pivot != null:
-		_flashlight_pivot.position = _flash_rest_pos
-		_flashlight_pivot.rotation = _flash_rest_rot
+	if _right_shoulder_pivot != null:
+		_right_shoulder_pivot.position = _right_sh_rest_pos
+		_right_shoulder_pivot.rotation = _right_sh_rest_rot
+	if _left_shoulder_pivot != null:
+		_left_shoulder_pivot.position = _left_sh_rest_pos
+		_left_shoulder_pivot.rotation = _left_sh_rest_rot
 
 
 func set_camera_mode(mode: int) -> void:
@@ -431,6 +482,11 @@ func set_camera_mode(mode: int) -> void:
 			_vm_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		if _vm_root != null:
 			_vm_root.visible = false
+
+	if _vm_camera != null:
+		_vm_camera.global_transform = _main_camera.global_transform
+	if _vm_root != null:
+		_vm_root.global_transform = _main_camera.global_transform
 
 
 func get_pitch_rad() -> float:
@@ -520,17 +576,44 @@ func update_procedural_motion(
 	var swing_off := Vector3.ZERO
 	if _swing_timer > 0.0:
 		_swing_timer = maxf(0.0, _swing_timer - delta)
-		var t: float = 1.0 - (_swing_timer / _swing_duration)
-		var arc: float = sin(t * PI)
-		swing_rot = Vector3(deg_to_rad(-36.0) * arc, deg_to_rad(14.0) * arc, deg_to_rad(20.0) * arc)
-		swing_off = Vector3(-0.07 * arc, 0.02 * arc, -0.08 * arc)
+		if _swing_timer > 0.0:
+			var t: float = clampf(1.0 - (_swing_timer / _swing_duration), 0.0, 1.0)
+			if t < 0.25:
+				var u: float = _smoothstep(t / 0.25)
+				swing_rot = Vector3(
+					deg_to_rad(10.0) * u,
+					deg_to_rad(-5.0) * u,
+					deg_to_rad(-6.0) * u
+				)
+			elif t < 0.65:
+				var u: float = _smoothstep((t - 0.25) / 0.40)
+				swing_rot = Vector3(
+					lerpf(deg_to_rad(10.0), deg_to_rad(-12.0), u),
+					lerpf(deg_to_rad(-5.0), deg_to_rad(18.0), u),
+					lerpf(deg_to_rad(-6.0), deg_to_rad(14.0), u)
+				)
+				swing_off = Vector3(-0.025 * u, 0.01 * u, -0.02 * u)
+			else:
+				var u: float = _smoothstep((t - 0.65) / 0.35)
+				swing_rot = Vector3(
+					lerpf(deg_to_rad(-12.0), 0.0, u),
+					lerpf(deg_to_rad(18.0), 0.0, u),
+					lerpf(deg_to_rad(14.0), 0.0, u)
+				)
+				swing_off = Vector3(-0.025 * (1.0 - u), 0.01 * (1.0 - u), -0.02 * (1.0 - u))
 
-	if _axe_pivot != null:
-		_axe_pivot.position = _axe_rest_pos + Vector3(bob_x, bob_y, 0.0) + swing_off
-		_axe_pivot.rotation = _axe_rest_rot + swing_rot
+	if _right_shoulder_pivot != null:
+		_right_shoulder_pivot.position = _right_sh_rest_pos + Vector3(bob_x * 0.6, bob_y * 0.6, 0.0) + swing_off
+		_right_shoulder_pivot.rotation = _right_sh_rest_rot + swing_rot
 
-	if _flashlight_pivot != null:
-		_flashlight_pivot.position = _flash_rest_pos + Vector3(-bob_x * 0.7, bob_y * 0.7, 0.0)
+	if _left_shoulder_pivot != null:
+		_left_shoulder_pivot.position = _left_sh_rest_pos + Vector3(-bob_x * 0.5, bob_y * 0.5, 0.0)
+		_left_shoulder_pivot.rotation = _left_sh_rest_rot
+
+
+func _smoothstep(x: float) -> float:
+	var c: float = clampf(x, 0.0, 1.0)
+	return c * c * (3.0 - 2.0 * c)
 
 
 func get_interact_target() -> Node:

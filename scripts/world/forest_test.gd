@@ -37,7 +37,7 @@ var _mood: int = LightingMood.DAY
 var _static_colliders: StaticBody3D
 var _canopy_cam_blockers: StaticBody3D
 var _smoke_tex: GradientTexture2D
-var _smoke_mats: Array[StandardMaterial3D] = []
+var _smoke_entries: Array[Dictionary] = []
 var _bark_diff: Texture2D
 var _bark_norm: Texture2D
 
@@ -191,8 +191,13 @@ func _is_inside_airliner_footprint(p: Vector2, pad: float) -> bool:
 
 func _build_soft_puff_texture() -> GradientTexture2D:
 	var grad := Gradient.new()
-	grad.colors = PackedColorArray([Color(1.0, 1.0, 1.0, 0.58), Color(1.0, 1.0, 1.0, 0.22), Color(1.0, 1.0, 1.0, 0.0)])
-	grad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	grad.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 1.0),
+		Color(1.0, 1.0, 1.0, 0.65),
+		Color(1.0, 1.0, 1.0, 0.22),
+		Color(1.0, 1.0, 1.0, 0.0),
+	])
+	grad.offsets = PackedFloat32Array([0.0, 0.35, 0.70, 1.0])
 	var tex := GradientTexture2D.new()
 	tex.gradient = grad
 	tex.fill = GradientTexture2D.FILL_RADIAL
@@ -241,7 +246,7 @@ func _apply_mood(mood: int) -> void:
 	var label := "Gündüz"
 	var highlighted := false
 
-	var smoke_tint := Color(0.66, 0.68, 0.70, 0.78)
+	var smoke_tint := Color(0.290, 0.290, 0.290, 0.32)
 	if mood == LightingMood.DAY:
 		_sky_mat.sky_top_color = Color(0.28, 0.44, 0.62)
 		_sky_mat.sky_horizon_color = Color(0.64, 0.72, 0.78)
@@ -255,7 +260,7 @@ func _apply_mood(mood: int) -> void:
 		_env.ambient_light_energy = 0.62
 		_env.fog_light_color = Color(0.56, 0.64, 0.70)
 		_env.fog_density = 0.0080
-		smoke_tint = Color(0.66, 0.68, 0.70, 0.78)
+		smoke_tint = Color(0.290, 0.290, 0.290, 0.32)  # #4a4a4a
 		label = "Gündüz"
 	elif mood == LightingMood.SUNSET:
 		_sky_mat.sky_top_color = Color(0.22, 0.20, 0.34)
@@ -270,7 +275,7 @@ func _apply_mood(mood: int) -> void:
 		_env.ambient_light_energy = 0.52
 		_env.fog_light_color = Color(0.72, 0.50, 0.36)
 		_env.fog_density = 0.0092
-		smoke_tint = Color(0.56, 0.44, 0.38, 0.66)
+		smoke_tint = Color(0.227, 0.188, 0.173, 0.30)  # #3a302c
 		label = "Gün Batımı"
 		highlighted = true
 	else:
@@ -286,12 +291,15 @@ func _apply_mood(mood: int) -> void:
 		_env.ambient_light_energy = 0.56
 		_env.fog_light_color = Color(0.08, 0.12, 0.22)
 		_env.fog_density = 0.0102
-		smoke_tint = Color(0.10, 0.12, 0.18, 0.34)
+		smoke_tint = Color(0.078, 0.094, 0.125, 0.24)  # #141820
 		label = "Gece"
 		highlighted = true
 
-	for smat in _smoke_mats:
-		smat.albedo_color = smoke_tint
+	for entry in _smoke_entries:
+		var smat: StandardMaterial3D = entry["mat"] as StandardMaterial3D
+		var a_scale: float = float(entry["alpha_scale"])
+		if smat != null:
+			smat.albedo_color = Color(smoke_tint.r, smoke_tint.g, smoke_tint.b, smoke_tint.a * a_scale)
 
 	if _player != null:
 		_player.set_lighting_mood(mood)
@@ -410,23 +418,37 @@ func _place_airliner() -> void:
 	)
 	holder.add_child(plane_root)
 
-	# Full multi-part collision on Layer 1 (player) | Layer 6 (TPS SpringArm3D camera blocker)
+	# Closed multi-part collision on Layer 1 (player) | Layer 6 (TPS SpringArm3D camera blocker)
 	var body := StaticBody3D.new()
+	body.name = "AirlinerCollider"
 	body.collision_layer = 1 | 32
 	body.collision_mask = 0
 	holder.add_child(body)
 
+	var fuselage_cs := CollisionShape3D.new()
+	fuselage_cs.name = "FuselageCapsule"
+	var fuselage_cap := CapsuleShape3D.new()
+	fuselage_cap.radius = 2.15
+	fuselage_cap.height = 30.2
+	fuselage_cs.shape = fuselage_cap
+	fuselage_cs.position = Vector3(0.0, -1.75, 0.0)
+	fuselage_cs.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	body.add_child(fuselage_cs)
+
 	var airliner_boxes: Array[Dictionary] = [
-		{"size": Vector3(4.6, 5.4, 29.6), "pos": Vector3(0.0, -0.65, 0.0), "rot": Vector3.ZERO},
-		{"size": Vector3(13.2, 1.6, 4.6), "pos": Vector3(-7.2, -1.85, -1.6), "rot": Vector3(0.0, -24.0, 0.0)},
-		{"size": Vector3(13.2, 1.6, 4.6), "pos": Vector3(7.2, -1.85, -1.6), "rot": Vector3(0.0, 24.0, 0.0)},
-		{"size": Vector3(3.1, 3.1, 6.4), "pos": Vector3(-5.0, -3.55, 1.9), "rot": Vector3.ZERO},
-		{"size": Vector3(3.1, 3.1, 6.4), "pos": Vector3(5.0, -3.55, 1.9), "rot": Vector3.ZERO},
-		{"size": Vector3(1.4, 5.6, 6.0), "pos": Vector3(0.0, 2.5, -12.0), "rot": Vector3.ZERO},
-		{"size": Vector3(10.5, 1.2, 3.4), "pos": Vector3(0.0, -0.2, -12.6), "rot": Vector3.ZERO},
+		{"name": "BellySkirt", "size": Vector3(4.3, 3.6, 28.5), "pos": Vector3(0.0, -3.85, 0.4), "rot": Vector3.ZERO},
+		{"name": "InnerWingL", "size": Vector3(5.8, 2.2, 7.2), "pos": Vector3(-4.6, -2.35, 1.55), "rot": Vector3(0.0, -14.0, 0.0)},
+		{"name": "InnerWingR", "size": Vector3(5.8, 2.2, 7.2), "pos": Vector3(4.6, -2.35, 1.55), "rot": Vector3(0.0, 14.0, 0.0)},
+		{"name": "OuterWingL", "size": Vector3(7.8, 1.8, 4.2), "pos": Vector3(-10.5, -2.10, -0.95), "rot": Vector3(0.0, -22.0, 0.0)},
+		{"name": "OuterWingR", "size": Vector3(7.8, 1.8, 4.2), "pos": Vector3(10.5, -2.10, -0.95), "rot": Vector3(0.0, 22.0, 0.0)},
+		{"name": "EngineNacelleL", "size": Vector3(4.8, 3.2, 7.2), "pos": Vector3(-4.8, -3.95, 2.10), "rot": Vector3.ZERO},
+		{"name": "EngineNacelleR", "size": Vector3(4.8, 3.2, 7.2), "pos": Vector3(4.8, -3.95, 2.10), "rot": Vector3.ZERO},
+		{"name": "VerticalTail", "size": Vector3(1.2, 5.2, 6.4), "pos": Vector3(0.0, 2.95, -11.8), "rot": Vector3.ZERO},
+		{"name": "HorizontalTail", "size": Vector3(11.6, 2.4, 5.2), "pos": Vector3(0.0, -1.15, -12.5), "rot": Vector3.ZERO},
 	]
 	for ab in airliner_boxes:
 		var cs := CollisionShape3D.new()
+		cs.name = str(ab["name"])
 		var bx := BoxShape3D.new()
 		bx.size = ab["size"] as Vector3
 		cs.shape = bx
@@ -516,25 +538,27 @@ func _place_airliner() -> void:
 			_snap_to_ground_exact(dlog, NOSE_POS.x + loff.x, NOSE_POS.y + loff.y, 0.08)
 			add_child(dlog)
 
-	# Dual rising dark smoke plumes (trimmed particle count & vis range to cut mobile overdraw)
+	# Dual rising dark shaded smoke plumes (atmosphere-matched tint + low alpha 0.24..0.32)
 	var nose_smoke := _create_smoke_particles(
-		10,
-		4.4,
-		Color(0.14, 0.14, 0.16, 0.56),
-		Vector3(NOSE_POS.x - 1.1, nose_y + 1.0, NOSE_POS.y + 0.5),
-		2.4,
-		75.0
+		14,
+		4.6,
+		1.0,
+		Vector3(NOSE_POS.x - 1.1, nose_y + 1.1, NOSE_POS.y + 0.5),
+		1.85,
+		80.0
 	)
 	nose_smoke.name = "AirlinerNoseSmoke"
 	add_child(nose_smoke)
 
+	var eng_pos: Vector3 = holder.to_global(Vector3(-4.8, -2.5, 2.2))
+	eng_pos.y = maxf(eng_pos.y, _sample_height(eng_pos.x, eng_pos.z) + 0.8)
 	var engine_smoke := _create_smoke_particles(
-		7,
-		3.6,
-		Color(0.28, 0.29, 0.32, 0.38),
-		Vector3(AIRLINER_POS.x - 4.2, ground_y + 1.5, AIRLINER_POS.y + 3.8),
-		1.7,
-		75.0
+		10,
+		3.8,
+		0.88,
+		eng_pos,
+		1.35,
+		80.0
 	)
 	engine_smoke.name = "AirlinerEngineSmoke"
 	add_child(engine_smoke)
@@ -572,10 +596,10 @@ func _place_airliner() -> void:
 func _create_smoke_particles(
 	amount: int,
 	lifetime: float,
-	tint: Color,
+	alpha_scale: float,
 	world_pos: Vector3,
 	quad_size: float,
-	vis_end: float = 75.0
+	vis_end: float = 80.0
 ) -> GPUParticles3D:
 	var particles := GPUParticles3D.new()
 	particles.amount = amount
@@ -586,21 +610,22 @@ func _create_smoke_particles(
 	particles.visibility_range_end_margin = 10.0
 
 	var proc := ParticleProcessMaterial.new()
-	proc.direction = Vector3(0.18, 1.0, 0.08)
-	proc.spread = 16.0
-	proc.initial_velocity_min = 1.4
-	proc.initial_velocity_max = 2.6
-	proc.gravity = Vector3(0.2, 0.35, 0.0)
-	proc.scale_min = 0.65
-	proc.scale_max = 1.45
+	proc.direction = Vector3(0.16, 1.0, 0.08)
+	proc.spread = 18.0
+	proc.initial_velocity_min = 1.1
+	proc.initial_velocity_max = 2.0
+	proc.gravity = Vector3(0.15, 0.25, 0.0)
+	proc.scale_min = 0.60
+	proc.scale_max = 1.25
 
 	var ramp := Gradient.new()
 	ramp.colors = PackedColorArray([
-		Color(tint.r, tint.g, tint.b, 0.0),
-		Color(tint.r, tint.g, tint.b, tint.a),
-		Color(tint.r, tint.g, tint.b, 0.0),
+		Color(1.0, 1.0, 1.0, 0.0),
+		Color(1.0, 1.0, 1.0, 1.0),
+		Color(1.0, 1.0, 1.0, 0.72),
+		Color(1.0, 1.0, 1.0, 0.0),
 	])
-	ramp.offsets = PackedFloat32Array([0.0, 0.25, 1.0])
+	ramp.offsets = PackedFloat32Array([0.0, 0.18, 0.65, 1.0])
 	var ramp_tex := GradientTexture1D.new()
 	ramp_tex.gradient = ramp
 	proc.color_ramp = ramp_tex
@@ -610,12 +635,16 @@ func _create_smoke_particles(
 	quad.size = Vector2(quad_size, quad_size)
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
+	mat.roughness = 1.0
+	mat.metallic = 0.0
+	mat.metallic_specular = 0.0
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.vertex_color_use_as_albedo = true
-	mat.albedo_color = Color(0.66, 0.68, 0.70, 0.78)
+	mat.albedo_color = Color(0.290, 0.290, 0.290, 0.32 * alpha_scale)
 	mat.albedo_texture = _smoke_tex
-	_smoke_mats.append(mat)
+	_smoke_entries.append({"mat": mat, "alpha_scale": alpha_scale})
 	quad.material = mat
 	particles.draw_pass_1 = quad
 	return particles
@@ -688,11 +717,11 @@ func _place_survival_camp() -> void:
 	add_child(fire_light)
 
 	var camp_smoke := _create_smoke_particles(
-		6,
+		7,
 		2.6,
-		Color(0.55, 0.56, 0.60, 0.28),
+		0.72,
 		Vector3(fire_x, fire_y + 1.15, fire_z),
-		0.85,
+		0.75,
 		60.0
 	)
 	camp_smoke.name = "CampfireSmoke"
@@ -1355,4 +1384,4 @@ func _spawn_player_and_hud() -> void:
 	add_child(_hud)
 	_hud.bind_player(_player, AIRLINER_POS, CAMP_POS)
 	_hud.lighting_mood_cycle_requested.connect(_cycle_mood)
-	_hud.show_toast("v0.1.9-bugfix-and-audit: FPS balta kolu, gece dumanı, TPS eğilme & sol el feneri düzeltildi.")
+	_hud.show_toast("v0.1.10-phase1-gold: Faz 1 final kilidi — FPS kollar, gerçek çömelme, TPS balta/fener, uçak çarpışma/duman & debounce.")

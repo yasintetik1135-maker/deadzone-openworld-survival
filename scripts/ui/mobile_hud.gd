@@ -20,10 +20,14 @@ var _prompt_label: Label
 var _toast_panel: PanelContainer
 var _toast_label: Label
 
+const TOGGLE_DEBOUNCE_MS := 180
+const TOGGLE_BUTTON_IDS: Array[String] = ["flashlight", "crouch", "sprint", "camera", "mood"]
+
 # Custom multi-touch button registry: id -> Dictionary
 var _touch_buttons: Dictionary = {}
 var _touch_button_order: Array[Dictionary] = []
 var _finger_to_button: Dictionary = {}  # int touch_index -> String btn_id
+var _toggle_last_trigger_ms: Dictionary = {}  # String btn_id -> int ticks_msec
 
 var _look_touch_index: int = -1
 var _last_look_pos := Vector2.ZERO
@@ -154,7 +158,13 @@ func _input(event: InputEvent) -> void:
 
 	if event is InputEventScreenTouch:
 		var ev: InputEventScreenTouch = event as InputEventScreenTouch
-		if ev.pressed:
+		if ev.pressed and not ev.canceled:
+			if _finger_to_button.has(ev.index):
+				if OS.has_feature("mobile") or OS.has_feature("android"):
+					var dup_vp: Viewport = get_viewport()
+					if dup_vp != null:
+						dup_vp.set_input_as_handled()
+				return
 			# 1) Independent per-finger button hit test (works even while joystick index 0 is held!)
 			var hit_btn: Dictionary = _find_touch_button_at(ev.position)
 			if not hit_btn.is_empty():
@@ -163,6 +173,10 @@ func _input(event: InputEvent) -> void:
 				hit_btn["pressed_count"] = int(hit_btn["pressed_count"]) + 1
 				_refresh_button_visual(btn_id)
 				_trigger_button_action(btn_id)
+				if OS.has_feature("mobile") or OS.has_feature("android"):
+					var hit_vp: Viewport = get_viewport()
+					if hit_vp != null:
+						hit_vp.set_input_as_handled()
 				return
 			# 2) Virtual joystick claim
 			if _joystick != null and _joystick.try_claim_touch(ev.index, ev.position):
@@ -220,6 +234,13 @@ func _find_touch_button_at(screen_pos: Vector2) -> Dictionary:
 
 
 func _trigger_button_action(btn_id: String) -> void:
+	if btn_id in TOGGLE_BUTTON_IDS:
+		var now_ms: int = Time.get_ticks_msec()
+		var last_ms: int = int(_toggle_last_trigger_ms.get(btn_id, -1000))
+		if (now_ms - last_ms) < TOGGLE_DEBOUNCE_MS:
+			return
+		_toggle_last_trigger_ms[btn_id] = now_ms
+
 	if btn_id == "jump":
 		if _player != null:
 			_player.request_jump()
