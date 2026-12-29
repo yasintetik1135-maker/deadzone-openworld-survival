@@ -1,6 +1,6 @@
 class_name SurvivorPoseModifier
 extends SkeletonModifier3D
-## Godot 4.3 SkeletonModifier3D applying geometrically exact crouch (zero ground sinking),
+## Godot 4.8 SkeletonModifier3D applying geometrically exact crouch (zero ground sinking),
 ## readable mid-air stride, diagonal front-right-to-front-left hatchet chop (zero self-clipping),
 ## and left-arm flashlight aim AFTER AnimationPlayer and BEFORE BoneAttachment3D / skinning.
 
@@ -83,7 +83,7 @@ func reset_action_poses() -> void:
 	action_busy = false
 
 
-func _process_modification() -> void:
+func _process_modification_with_delta(_delta: float) -> void:
 	var skel: Skeleton3D = get_skeleton()
 	if skel == null:
 		return

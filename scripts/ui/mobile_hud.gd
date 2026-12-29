@@ -10,7 +10,7 @@ signal lighting_mood_cycle_requested()
 var _player: PlayerController
 var _safe_root: Control
 var _crosshair_dot: ColorRect
-var _joystick: VirtualJoystick
+var _joystick: DeadzoneJoystick
 var _minimap: MinimapWidget
 var _stamina_bar: ProgressBar
 var _stamina_label: Label
@@ -465,7 +465,7 @@ func _build_prompt_and_toast() -> void:
 
 
 func _build_joystick() -> void:
-	_joystick = VirtualJoystick.new()
+	_joystick = DeadzoneJoystick.new()
 	_joystick.name = "VirtualJoystick"
 	_joystick.anchor_left = 0.0
 	_joystick.anchor_right = 0.0

@@ -11,9 +11,9 @@ config_version=5
 [application]
 
 config/name="Deadzone Survival"
-config/description="Open-World 3D Zombie Survival (Godot 4.3 Mobile)"
+config/description="Open-World 3D Zombie Survival (Godot 4.8 Mobile)"
 run/main_scene="res://scenes/world/forest_test.tscn"
-config/features=PackedStringArray("4.3", "Mobile")
+config/features=PackedStringArray("4.8", "Mobile")
 config/icon="res://icon.svg"
 
 [autoload]

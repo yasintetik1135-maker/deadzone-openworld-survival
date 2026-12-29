@@ -1,6 +1,6 @@
 extends Node3D
 ## Phase 0 smoke-test boot scene.
-## Verifies Godot 4.3 Mobile rendering, AssetRegistry manifest loading, and FPS/TPS toggle on Android.
+## Verifies Godot 4.8 Mobile rendering, AssetRegistry manifest loading, and FPS/TPS toggle on Android.
 
 var _camera: Camera3D
 var _player_proxy: MeshInstance3D

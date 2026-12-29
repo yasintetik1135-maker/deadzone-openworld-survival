@@ -1,4 +1,4 @@
-class_name VirtualJoystick
+class_name DeadzoneJoystick
 extends Control
 ## Multi-touch translucent virtual joystick returning normalized direction vector.
 

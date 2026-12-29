@@ -1384,4 +1384,4 @@ func _spawn_player_and_hud() -> void:
 	add_child(_hud)
 	_hud.bind_player(_player, AIRLINER_POS, CAMP_POS)
 	_hud.lighting_mood_cycle_requested.connect(_cycle_mood)
-	_hud.show_toast("v0.1.10-phase1-gold: Faz 1 final kilidi — FPS kollar, gerçek çömelme, TPS balta/fener, uçak çarpışma/duman & debounce.")
+	_hud.show_toast("v0.1.11-godot48-fix: Godot 4.8 motor, düzeltilmiş FPS ön kollar & sabit göğüs/omuz TPS kamera kadrajı.")
